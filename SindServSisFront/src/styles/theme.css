@@ -1,7 +1,11 @@
 :root {
-  --color-primary: 168 85 247;   /* roxo */
-  --color-secondary: 236 72 153; /* rosa */
-  --color-accent: 59 130 246;    /* azul */
-  --color-bg: 255 255 255;       /* branco */
-  --color-text: 17 24 39;        /* escuro */
+  --bg-second: #ffe999;
+  --bg-second-2: #f0d36b;
+  --surface: #ffd952;
+  --border: #574d4f;
+  --text: #000000;
+  --muted: #969091;
+  --bg: #fff
+
 }
+

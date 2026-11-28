@@ -1,19 +1,33 @@
-import { useState } from 'react'
-import { Navbar } from "./components/Navbar"
+import { lazy, Suspense } from "react";
+import { Routes, Route } from "react-router-dom";
+import { ToastContainer } from "react-toastify";
+import "react-toastify/dist/ReactToastify.css";
 
-function App() {
-  const navItems = [
-    { label: "Home", href: "/" },
-    { label: "About", href: "/about" },
-    { label: "Services", href: "/services" },
-    { label: "Contact", href: "/contact" }
-  ]
+const Home = lazy(() => import("./pages/Home"));
+const Filiacao = lazy(() =>
+  import("./pages/Filiacao").then((module) => ({
+    default: module.Filiacao,
+  })),
+);
+const Login = lazy(() => import("./pages/Login"));
+const Dashboard = lazy(() =>
+  import("./pages/Funcionario/Dashboard").then((module) => ({
+    default: module.Dashboard,
+  })),
+);
 
+export default function App() {
   return (
     <>
-      <Navbar className="" title="SindServSis" items={navItems} />
+      <Suspense fallback={null}>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/filiacao" element={<Filiacao />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/dashboard" element={<Dashboard />} />
+        </Routes>
+      </Suspense>
+      <ToastContainer position="top-right" autoClose={3000} theme="colored" />
     </>
-  )
+  );
 }
-
-export default App
