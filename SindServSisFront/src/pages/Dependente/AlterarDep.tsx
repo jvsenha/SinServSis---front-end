@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import {
   alterarDependente,
+  getParentescoLabel,
+  isParentesco,
+  PARENTESCOS,
   toDependenteApiDate,
   toDependenteInputDate,
 } from "../../services/dependentes";
@@ -43,11 +46,16 @@ export function AlterarDep({ dependente, onBack, onSaved }: AlterarDepProps) {
       toast.error("Pesquise e selecione um associado pelo nome.");
       return;
     }
+    const parentesco = String(form.get("parentesco")).trim();
+    if (!isParentesco(parentesco)) {
+      toast.error("Selecione um parentesco válido.");
+      return;
+    }
     const input = {
       associadoId,
       nome: String(form.get("nome")).trim(),
-      parentesco: String(form.get("parentesco")).trim(),
-      data: toDependenteApiDate(String(form.get("data"))),
+      parentesco,
+      dataNasc: toDependenteApiDate(String(form.get("dataNasc"))),
     };
 
     setIsSaving(true);
@@ -90,11 +98,32 @@ export function AlterarDep({ dependente, onBack, onSaved }: AlterarDepProps) {
             </label>
             <label className="grid gap-2 text-sm font-medium text-(--text)">
               Parentesco
-              <input name="parentesco" type="text" required defaultValue={dependente.parentesco} className={inputClass} />
+              <select
+                name="parentesco"
+                required
+                defaultValue={
+                  isParentesco(dependente.parentesco)
+                    ? dependente.parentesco
+                    : ""
+                }
+                className={inputClass}
+              >
+                <option value="" disabled>Selecione o parentesco</option>
+                {PARENTESCOS.map((parentesco) => (
+                  <option key={parentesco.value} value={parentesco.value}>
+                    {parentesco.label}
+                  </option>
+                ))}
+                {!isParentesco(dependente.parentesco) && dependente.parentesco && (
+                  <option value="" disabled>
+                    Valor antigo: {getParentescoLabel(dependente.parentesco)}
+                  </option>
+                )}
+              </select>
             </label>
             <label className="grid gap-2 text-sm font-medium text-(--text)">
               Data de nascimento
-              <input name="data" type="date" required defaultValue={toDependenteInputDate(dependente.data)} className={inputClass} />
+              <input name="dataNasc" type="date" required defaultValue={toDependenteInputDate(dependente.data)} className={inputClass} />
             </label>
           </div>
         </section>

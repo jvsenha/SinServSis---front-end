@@ -1,2 +1,64 @@
 @import "tailwindcss";
 @import "./styles/theme.css";
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  body.table-print-mode * {
+    visibility: hidden !important;
+  }
+
+  body.table-print-mode .table-print-root,
+  body.table-print-mode .table-print-root * {
+    visibility: visible !important;
+  }
+
+  body.table-print-mode .table-print-root {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 9999 !important;
+    width: 100% !important;
+    max-width: none !important;
+    overflow: visible !important;
+    border: 0 !important;
+    background: white !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+  }
+
+  body.table-print-mode .table-print-hide {
+    display: none !important;
+  }
+
+  body.table-print-mode .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  body.table-print-mode .table-print-root table th:last-child,
+  body.table-print-mode .table-print-root table td:last-child {
+    display: none !important;
+  }
+
+  body.table-print-mode .table-print-root table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    border-spacing: 0 !important;
+    color: #222 !important;
+  }
+
+  body.table-print-mode .table-print-root table th,
+  body.table-print-mode .table-print-root table td {
+    border-bottom: 1px solid #ccc !important;
+    padding: 8px !important;
+    text-align: left !important;
+    white-space: normal !important;
+  }
+
+  body.table-print-mode .table-print-root table tr {
+    background: white !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+}

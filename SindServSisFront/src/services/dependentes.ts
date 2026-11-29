@@ -1,5 +1,21 @@
 import { apiFetch, getApiErrorMessage } from "./api";
 
+export const PARENTESCOS = [
+  { value: "CONJUGE", label: "Cônjuge" },
+  { value: "FILHO", label: "Filho(a)" },
+  { value: "AGREGADO", label: "Agregado" },
+] as const;
+
+export type Parentesco = (typeof PARENTESCOS)[number]["value"];
+
+export function isParentesco(value: string): value is Parentesco {
+  return PARENTESCOS.some((parentesco) => parentesco.value === value);
+}
+
+export function getParentescoLabel(value: string): string {
+  return PARENTESCOS.find((parentesco) => parentesco.value === value)?.label ?? value;
+}
+
 export type Dependente = {
   id: number | string;
   associadoId: number | null;
@@ -13,8 +29,8 @@ export type Dependente = {
 export type DependenteInput = {
   associadoId: number;
   nome: string;
-  parentesco: string;
-  data: string;
+  parentesco: Parentesco;
+  dataNasc: string;
 };
 
 async function request(path: string, init?: RequestInit): Promise<unknown> {
@@ -98,7 +114,7 @@ function parseDependente(value: unknown): Dependente {
     nome: String(value.nome ?? ""),
     nomeAssociado: String(value.nomeAssociado ?? associado?.nome ?? ""),
     parentesco: String(value.parentesco ?? ""),
-    data: String(value.data ?? ""),
+    data: String(value.dataNasc ?? value.data ?? value.dataNascimento ?? ""),
     status: parseStatus(value.status ?? value.ativo),
   };
 }

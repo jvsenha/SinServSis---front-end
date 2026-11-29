@@ -1,13 +1,11 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
-  Download,
-  Edit,
-  MoreHorizontal,
-  Plus,
-  RefreshCw,
-  Search,
+  ArrowUpDown,
+  Eye,
+  Pencil,
+  Power,
   X,
 } from "lucide-react";
 import {
@@ -16,7 +14,16 @@ import {
   listarBeneficiarios,
 } from "../../services/beneficiarios";
 import type { Beneficiario } from "../../services/beneficiarios";
+import { listarPlanosApi } from "../../services/catalogos";
 import { toast } from "react-toastify";
+import { useTableManager } from "../../hooks/useTableManager";
+import { exportCsv } from "../../utils/exportData";
+import { TableHeader } from "../../components/Table/TableHeader";
+import { TablePagination } from "../../components/Table/TablePagination";
+import { TableEmptyState, TableSkeleton } from "../../components/Table/TableStates";
+import { TableToolbar } from "../../components/Table/TableToolbar";
+import { tableFilterClass } from "../../components/Table/tableStyles";
+import { StatusBadge } from "../../components/Table/StatusBadge";
 
 type ListarBeneficiarioProps = {
   onRequestCreate?: () => void;
@@ -31,8 +38,6 @@ const columns = [
   { key: "ativo", label: "Status" },
 ] as const;
 
-type SortColumn = (typeof columns)[number]["key"];
-
 const controlClass =
   "inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-(--bg) px-4 py-2 text-sm font-medium text-(--text) shadow-sm ring-1 ring-(--border) hover:bg-(--bg-second)";
 const iconButtonClass =
@@ -41,10 +46,6 @@ const iconButtonClass =
 function formatDate(value: string) {
   const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
   return match ? `${match[3]}/${match[2]}/${match[1]}` : value || "N/A";
-}
-
-function csvEscape(value: string) {
-  return `"${value.replace(/"/g, '""')}"`;
 }
 
 function getStatusLabel(status: boolean | null) {
@@ -58,20 +59,22 @@ export function ListarBeneficiario({
   onEdit,
 }: ListarBeneficiarioProps) {
   const [beneficiarios, setBeneficiarios] = useState<Beneficiario[]>([]);
-  const [searchTerm, setSearchTerm] = useState("");
-  const deferredSearchTerm = useDeferredValue(searchTerm);
   const [statusFilter, setStatusFilter] = useState("todos");
-  const [sortConfig, setSortConfig] = useState<{
-    column: SortColumn;
-    descending: boolean;
-  }>({ column: "associado", descending: false });
+  const [tipoFilter, setTipoFilter] = useState("todos");
+  const [planoFilter, setPlanoFilter] = useState("");
+  const [operadoraFilter, setOperadoraFilter] = useState("");
+  const [planosCatalogo, setPlanosCatalogo] = useState<
+    Awaited<ReturnType<typeof listarPlanosApi>>
+  >([]);
   const [details, setDetails] = useState<Beneficiario | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [updatingId, setUpdatingId] = useState<Beneficiario["id"] | null>(null);
 
-  const atualizarLista = async () => {
+  const atualizarLista = async (refresh = false) => {
     setIsLoading(true);
+    setIsRefreshing(refresh);
     try {
       setBeneficiarios(await listarBeneficiarios());
     } catch (error) {
@@ -83,6 +86,7 @@ export function ListarBeneficiario({
       );
     } finally {
       setIsLoading(false);
+      setIsRefreshing(false);
     }
   };
 
@@ -90,87 +94,131 @@ export function ListarBeneficiario({
     void atualizarLista();
   }, []);
 
-  const beneficiariosFiltrados = useMemo(() => {
-    const termo = deferredSearchTerm.trim().toLocaleLowerCase("pt-BR");
-    return beneficiarios
-      .filter((beneficiario) => {
-        const statusCorresponde =
-          statusFilter === "todos" ||
-          (statusFilter === "ativos" && beneficiario.ativo === true) ||
-          (statusFilter === "inativos" && beneficiario.ativo === false);
-        const texto =
-          `${beneficiario.nomeBeneficiario ?? ""} ${beneficiario.nomeAssociado ?? ""} ${beneficiario.nomeDependente ?? ""} ${beneficiario.associadoId ?? ""} ${beneficiario.nomePlano ?? ""} ${beneficiario.planoId ?? ""}`.toLocaleLowerCase(
-            "pt-BR",
-          );
-        return statusCorresponde && (!termo || texto.includes(termo));
+  useEffect(() => {
+    let active = true;
+    listarPlanosApi()
+      .then((result) => {
+        if (active) setPlanosCatalogo(result);
       })
-      .sort((first, second) => {
-        const firstValue =
-          sortConfig.column === "associado"
-            ? first.nomeBeneficiario ??
-              first.nomeAssociado ??
-              `Associado ${first.associadoId ?? ""}`
-            : sortConfig.column === "ativo"
-              ? getStatusLabel(first.ativo)
-              : sortConfig.column === "titular"
-                ? first.titular
-                  ? "Titular"
-                  : "Dependente"
-                : sortConfig.column === "nomePlano"
-                  ? first.nomePlano ?? `Plano ${first.planoId ?? ""}`
-                  : first[sortConfig.column];
-        const secondValue =
-          sortConfig.column === "associado"
-            ? second.nomeBeneficiario ??
-              second.nomeAssociado ??
-              `Associado ${second.associadoId ?? ""}`
-            : sortConfig.column === "ativo"
-              ? getStatusLabel(second.ativo)
-              : sortConfig.column === "titular"
-                ? second.titular
-                  ? "Titular"
-                  : "Dependente"
-                : sortConfig.column === "nomePlano"
-                  ? second.nomePlano ?? `Plano ${second.planoId ?? ""}`
-                  : second[sortConfig.column];
-        return String(firstValue ?? "").localeCompare(
-          String(secondValue ?? ""),
-          "pt-BR",
-          { numeric: true, sensitivity: "base" },
-        ) * (sortConfig.descending ? -1 : 1);
+      .catch((error: unknown) => {
+        if (active) {
+          toast.error(
+            error instanceof Error
+              ? `Não foi possível carregar os planos para os filtros: ${error.message}`
+              : "Não foi possível carregar os planos para os filtros.",
+          );
+        }
       });
-  }, [beneficiarios, deferredSearchTerm, sortConfig, statusFilter]);
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  const ordenarPor = (column: SortColumn) => {
-    setSortConfig((current) => ({
-      column,
-      descending: current.column === column ? !current.descending : false,
-    }));
-  };
-
-  const exportarCsv = () => {
-    const headers = columns.map((column) => column.label);
-    const rows = beneficiariosFiltrados.map((beneficiario) => [
-      beneficiario.nomeBeneficiario ??
+  const planos = useMemo(
+    () => {
+      if (planosCatalogo.length > 0) {
+        return planosCatalogo.map((plano) => ({
+          id: String(plano.id),
+          nome: plano.nome,
+        }));
+      }
+      return [...new Map(
+          beneficiarios.map((item) => [
+            String(item.planoId ?? item.nomePlano ?? ""),
+            {
+              id: String(item.planoId ?? item.nomePlano ?? ""),
+              nome: item.nomePlano ?? `Plano ${item.planoId ?? ""}`,
+            },
+          ]),
+        ).values()].filter((item) => item.id);
+    },
+    [beneficiarios, planosCatalogo],
+  );
+  const operadoras = useMemo(
+    () =>
+      [...new Set(
+        planosCatalogo
+          .map((plano) => plano.operadoraNome)
+          .filter(Boolean),
+      )].sort((a, b) => a.localeCompare(b, "pt-BR")),
+    [planosCatalogo],
+  );
+  const operadoraPorPlano = useMemo(
+    () =>
+      new Map(
+        planosCatalogo.map((plano) => [
+          String(plano.id),
+          plano.operadoraNome,
+        ]),
+      ),
+    [planosCatalogo],
+  );
+  const beneficiariosPorFiltro = useMemo(
+    () =>
+      beneficiarios.filter(
+        (beneficiario) =>
+          (statusFilter === "todos" ||
+            (statusFilter === "ativos" && beneficiario.ativo === true) ||
+            (statusFilter === "inativos" && beneficiario.ativo === false)) &&
+          (tipoFilter === "todos" ||
+            (tipoFilter === "titular" && beneficiario.titular) ||
+            (tipoFilter === "dependente" && !beneficiario.titular)) &&
+          (!planoFilter ||
+            String(beneficiario.planoId ?? beneficiario.nomePlano ?? "") ===
+              planoFilter) &&
+          (!operadoraFilter ||
+            operadoraPorPlano.get(String(beneficiario.planoId ?? "")) ===
+              operadoraFilter),
+      ),
+    [beneficiarios, operadoraFilter, operadoraPorPlano, planoFilter, statusFilter, tipoFilter],
+  );
+  const searchableText = useCallback(
+    (beneficiario: Beneficiario) =>
+      `${beneficiario.nomeBeneficiario ?? ""} ${beneficiario.nomeAssociado ?? ""} ${beneficiario.nomeDependente ?? ""} ${beneficiario.nomePlano ?? ""} ${beneficiario.planoId ?? ""} ${operadoraPorPlano.get(String(beneficiario.planoId ?? "")) ?? ""}`,
+    [operadoraPorPlano],
+  );
+  const sortValue = useCallback((beneficiario: Beneficiario, key: string) => {
+    if (key === "associado") {
+      return (
+        beneficiario.nomeBeneficiario ??
         beneficiario.nomeAssociado ??
-        `Associado ${beneficiario.associadoId ?? ""}`,
-      formatDate(beneficiario.dataInicio),
-      beneficiario.nomePlano ?? String(beneficiario.planoId ?? "N/A"),
-      beneficiario.titular ? "Titular" : "Dependente",
-      getStatusLabel(beneficiario.ativo),
-    ]);
-    const csv = [headers, ...rows]
-      .map((row) => row.map(csvEscape).join(";"))
-      .join("\r\n");
-    const url = URL.createObjectURL(
-      new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }),
-    );
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "beneficiarios.csv";
-    link.click();
-    URL.revokeObjectURL(url);
+        `Associado ${beneficiario.associadoId ?? ""}`
+      );
+    }
+    if (key === "ativo") return getStatusLabel(beneficiario.ativo);
+    if (key === "titular") return beneficiario.titular;
+    if (key === "nomePlano") {
+      return beneficiario.nomePlano ?? `Plano ${beneficiario.planoId ?? ""}`;
+    }
+    return beneficiario[key as keyof Beneficiario];
+  }, []);
+  const table = useTableManager(beneficiariosPorFiltro, {
+    searchableText,
+    sortValue,
+    initialSort: { key: "associado", direction: "asc" },
+    filtersKey: `${statusFilter}:${tipoFilter}:${planoFilter}:${operadoraFilter}`,
+  });
+  const limparFiltros = () => {
+    table.setSearchTerm("");
+    setStatusFilter("todos");
+    setTipoFilter("todos");
+    setPlanoFilter("");
+    setOperadoraFilter("");
   };
+  const exportarCsv = () =>
+    exportCsv(
+      "beneficiarios.csv",
+      columns.map((column) => column.label),
+      table.filteredData.map((beneficiario) => [
+        beneficiario.nomeBeneficiario ??
+          beneficiario.nomeAssociado ??
+          `Associado ${beneficiario.associadoId ?? ""}`,
+        formatDate(beneficiario.dataInicio),
+        beneficiario.nomePlano ?? String(beneficiario.planoId ?? "N/A"),
+        beneficiario.titular ? "Titular" : "Dependente",
+        getStatusLabel(beneficiario.ativo),
+      ]),
+    );
 
   const alternarStatus = async (beneficiario: Beneficiario) => {
     const statusAnterior = beneficiario.ativo;
@@ -258,68 +306,88 @@ export function ListarBeneficiario({
 
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-6 font-sans">
-      <div className="rounded-[2rem] border border-(--border) bg-white p-6 shadow-sm">
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-(--text)">
-              Beneficiários
-            </h1>
-            <p className="mt-1 text-sm text-(--muted)">
-              Consulte e gerencie os beneficiários dos planos de saúde.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className={controlClass}>
-              <span className="sr-only">Filtrar por status</span>
-              <select
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-                className="cursor-pointer bg-transparent outline-none"
-              >
-                <option value="todos">Todos os status</option>
-                <option value="ativos">Ativos</option>
-                <option value="inativos">Inativos</option>
-              </select>
-            </label>
-            <label className="relative flex items-center">
-              <Search
-                size={16}
-                className="absolute left-3 text-(--muted)"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                placeholder="Pesquisar..."
-                aria-label="Pesquisar beneficiários"
-                className="w-56 rounded-full bg-(--bg) py-2 pl-9 pr-4 text-sm text-(--text) outline-none ring-1 ring-(--border) focus:ring-2 focus:ring-(--surface)"
-                value={searchTerm}
-                onChange={(event) => setSearchTerm(event.target.value)}
-              />
-            </label>
-            <button
-              type="button"
-              className={iconButtonClass}
-              title="Cadastrar beneficiário"
-              aria-label="Cadastrar beneficiário"
-              onClick={onRequestCreate}
+      <div className="table-print-root rounded-[2rem] border border-(--border) bg-white p-6 shadow-sm">
+        <TableHeader
+          title="Beneficiários"
+          description="Consulte e gerencie os beneficiários dos planos de saúde."
+          isRefreshing={isRefreshing || isLoading}
+          onRefresh={() => void atualizarLista(true)}
+          onExport={exportarCsv}
+          onCreate={onRequestCreate}
+          createLabel="Novo beneficiário"
+        />
+        <TableToolbar
+          searchTerm={table.searchTerm}
+          onSearchChange={table.setSearchTerm}
+          searchLabel="Buscar beneficiário, titular ou plano"
+          placeholder="Nome do beneficiário, titular ou plano..."
+          hasActiveFilters={
+            Boolean(table.searchTerm) ||
+            statusFilter !== "todos" ||
+            tipoFilter !== "todos" ||
+            Boolean(planoFilter) ||
+            Boolean(operadoraFilter)
+          }
+          onClearFilters={limparFiltros}
+          visibleCount={table.paginatedData.length}
+          totalCount={table.totalCount}
+          totalLabel="beneficiários"
+        >
+          <label>
+            <span className="sr-only">Filtrar por tipo</span>
+            <select
+              value={tipoFilter}
+              onChange={(event) => setTipoFilter(event.target.value)}
+              className={tableFilterClass}
             >
-              <Plus size={18} />
-            </button>
-            <button type="button" className={controlClass} onClick={exportarCsv}>
-              <Download size={16} />
-              Exportar CSV
-            </button>
-            <button
-              type="button"
-              className={iconButtonClass}
-              title="Atualizar lista"
-              aria-label="Atualizar lista"
-              onClick={() => void atualizarLista()}
+              <option value="todos">Titulares e dependentes</option>
+              <option value="titular">Titulares</option>
+              <option value="dependente">Dependentes</option>
+            </select>
+          </label>
+          <label>
+            <span className="sr-only">Filtrar por operadora</span>
+            <select
+              value={operadoraFilter}
+              onChange={(event) => setOperadoraFilter(event.target.value)}
+              className={tableFilterClass}
             >
-              <RefreshCw size={16} />
-            </button>
-          </div>
-        </header>
+              <option value="">Todas as operadoras</option>
+              {operadoras.map((operadora) => (
+                <option key={operadora} value={operadora}>
+                  {operadora}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="sr-only">Filtrar por plano</span>
+            <select
+              value={planoFilter}
+              onChange={(event) => setPlanoFilter(event.target.value)}
+              className={tableFilterClass}
+            >
+              <option value="">Todos os planos</option>
+              {planos.map((plano) => (
+                <option key={plano.id} value={plano.id}>
+                  {plano.nome}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="sr-only">Filtrar por status</span>
+            <select
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value)}
+              className={tableFilterClass}
+            >
+              <option value="todos">Todos os status</option>
+              <option value="ativos">Ativos</option>
+              <option value="inativos">Inativos</option>
+            </select>
+          </label>
+        </TableToolbar>
 
         <div className="overflow-x-auto">
           <table className="w-full min-w-[900px] border-separate border-spacing-y-2 text-left text-sm">
@@ -327,14 +395,14 @@ export function ListarBeneficiario({
               <tr>
                 <th className="px-4 pb-3 font-medium">#</th>
                 {columns.map((column) => {
-                  const sorted = sortConfig.column === column.key;
+                  const sorted = table.sortConfig?.key === column.key;
                   return (
                     <th
                       key={column.key}
                       className="px-4 pb-3 font-medium"
                       aria-sort={
                         sorted
-                          ? sortConfig.descending
+                          ? table.sortConfig?.direction === "desc"
                             ? "descending"
                             : "ascending"
                           : "none"
@@ -342,25 +410,30 @@ export function ListarBeneficiario({
                     >
                       <button
                         type="button"
-                        onClick={() => ordenarPor(column.key)}
+                        onClick={() => table.sortBy(column.key)}
                         className="inline-flex items-center gap-1"
                       >
                         {column.label}
-                        {sorted &&
-                          (sortConfig.descending ? (
+                        {sorted ? (
+                          table.sortConfig?.direction === "desc" ? (
                             <ArrowDown size={14} />
                           ) : (
                             <ArrowUp size={14} />
-                          ))}
+                          )
+                        ) : (
+                          <ArrowUpDown size={14} />
+                        )}
                       </button>
                     </th>
                   );
                 })}
-                <th className="px-4 pb-3 text-center font-medium">Ações</th>
+                <th className="px-4 pb-3 text-right font-medium">Ações</th>
               </tr>
             </thead>
             <tbody>
-              {beneficiariosFiltrados.map((beneficiario) => (
+              {isLoading ? (
+                <TableSkeleton columns={columns.length + 2} />
+              ) : table.paginatedData.map((beneficiario) => (
                 <tr key={beneficiario.id} className="bg-(--bg) hover:bg-(--bg-second)">
                   <td className="rounded-l-xl px-4 py-4 font-medium text-(--muted)">
                     {beneficiario.id}
@@ -392,29 +465,18 @@ export function ListarBeneficiario({
                     {beneficiario.titular ? "Titular" : "Dependente"}
                   </td>
                   <td className="px-4 py-4">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-(--bg-second-2) px-3 py-1 text-xs font-medium text-(--text)">
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          beneficiario.ativo === true
-                            ? "bg-green-600"
-                            : beneficiario.ativo === false
-                              ? "bg-red-500"
-                              : "bg-(--muted)"
-                        }`}
-                      />
-                      {getStatusLabel(beneficiario.ativo)}
-                    </span>
+                    <StatusBadge active={beneficiario.ativo} />
                   </td>
-                  <td className="rounded-r-xl px-4 py-4 text-center">
-                    <div className="flex items-center justify-center gap-2">
+                  <td className="rounded-r-xl px-4 py-4 text-right">
+                    <div className="flex items-center justify-end gap-2">
                       <button
                         type="button"
-                        title="Alterar beneficiário"
-                        aria-label={`Alterar beneficiário ${beneficiario.id}`}
+                        title="Editar beneficiário"
+                        aria-label={`Editar beneficiário ${beneficiario.id}`}
                         className={iconButtonClass}
                         onClick={() => onEdit?.(beneficiario)}
                       >
-                        <Edit size={14} />
+                        <Pencil size={14} />
                       </button>
                       <button
                         type="button"
@@ -424,7 +486,7 @@ export function ListarBeneficiario({
                         disabled={updatingId === beneficiario.id}
                         onClick={() => void alternarStatus(beneficiario)}
                       >
-                        <RefreshCw
+                        <Power
                           size={14}
                           className={
                             updatingId === beneficiario.id ? "animate-spin" : ""
@@ -438,39 +500,39 @@ export function ListarBeneficiario({
                         className={iconButtonClass}
                         onClick={() => void verDetalhes(beneficiario)}
                       >
-                        <MoreHorizontal size={16} />
+                        <Eye size={16} />
                       </button>
                     </div>
                   </td>
                 </tr>
               ))}
-              {!isLoading && beneficiariosFiltrados.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={columns.length + 2}
-                    className="rounded-xl bg-(--bg) px-4 py-10 text-center text-(--muted)"
-                  >
-                    Nenhum beneficiário encontrado com esses filtros.
-                  </td>
-                </tr>
-              )}
-              {isLoading && (
-                <tr>
-                  <td
-                    colSpan={columns.length + 2}
-                    className="rounded-xl bg-(--bg) px-4 py-10 text-center text-(--muted)"
-                  >
-                    Carregando beneficiários...
-                  </td>
-                </tr>
+              {!isLoading && table.totalCount === 0 && (
+                <TableEmptyState
+                  colSpan={columns.length + 2}
+                  title="Nenhum beneficiário encontrado"
+                  onClear={table.searchTerm || statusFilter !== "todos" || tipoFilter !== "todos" || planoFilter || operadoraFilter ? limparFiltros : undefined}
+                  onCreate={onRequestCreate}
+                  createLabel="Novo beneficiário"
+                />
               )}
             </tbody>
           </table>
         </div>
+        <div className="table-print-hide">
+          <TablePagination
+            currentPage={table.currentPage}
+            totalPages={table.totalPages}
+            pageSize={table.pageSize}
+            totalCount={table.totalCount}
+            onPageSizeChange={table.setPageSize}
+            onPrevious={table.previousPage}
+            onNext={table.nextPage}
+          />
+        </div>
       </div>
 
       {details && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="table-print-hide fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <section
             role="dialog"
             aria-modal="true"

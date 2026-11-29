@@ -56,9 +56,17 @@ function normalizeOperadora(value: unknown): Operadora {
     throw new Error("A resposta da API não contém o nome da operadora.");
   }
 
+  const endereco = isRecord(value.endereco) ? value.endereco : null;
   return {
     id,
     nome,
+    ...(readText(value, "cnpj") ? { cnpj: readText(value, "cnpj") } : {}),
+    ...(endereco && readText(endereco, "cidade")
+      ? { cidade: readText(endereco, "cidade") }
+      : {}),
+    ...(endereco && readText(endereco, "estado")
+      ? { estado: readText(endereco, "estado") }
+      : {}),
     registroANS: readText(value, "registroANS", "registroAns"),
     telefone: readText(value, "telefone"),
     email: readText(value, "email"),
@@ -127,6 +135,7 @@ function normalizePlano(value: unknown): Plano {
         : readText(value, "operadora", "nomeOperadora")) ||
       readText(value, "nomeOperadora"),
     nome: readText(value, "nome", "name"),
+    registroANS: readText(value, "registroANS", "registroAns"),
     acomodacao: readText(value, "acomodacao"),
     abrangencia: readText(value, "abrangencia"),
     coparticipacao:

@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import {
   cadastrarDependente,
+  isParentesco,
+  PARENTESCOS,
   toDependenteApiDate,
 } from "../../services/dependentes";
 import type { DependenteInput } from "../../services/dependentes";
@@ -32,17 +34,22 @@ export function CadastrarDep({ onCancel, onSaved }: CadastrarDepProps) {
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
     const associadoId = selectedAssociado?.id ?? 0;
-    const dependente: DependenteInput = {
-      associadoId,
-      nome: String(form.get("nome")).trim(),
-      parentesco: String(form.get("parentesco")).trim(),
-      data: toDependenteApiDate(String(form.get("data"))),
-    };
+    const parentesco = String(form.get("parentesco")).trim();
 
     if (!Number.isInteger(associadoId) || associadoId <= 0) {
       toast.error("Pesquise e selecione um associado pelo nome.");
       return;
     }
+    if (!isParentesco(parentesco)) {
+      toast.error("Selecione um parentesco válido.");
+      return;
+    }
+    const dependente: DependenteInput = {
+      associadoId,
+      nome: String(form.get("nome")).trim(),
+      parentesco,
+      dataNasc: toDependenteApiDate(String(form.get("dataNasc"))),
+    };
 
     setIsSaving(true);
     try {
@@ -79,11 +86,18 @@ export function CadastrarDep({ onCancel, onSaved }: CadastrarDepProps) {
             </label>
             <label className="grid gap-2 text-sm font-medium text-(--text)">
               Parentesco
-              <input name="parentesco" type="text" required placeholder="Ex.: Filho" className={inputClass} />
+              <select name="parentesco" required defaultValue="" className={inputClass}>
+                <option value="" disabled>Selecione o parentesco</option>
+                {PARENTESCOS.map((parentesco) => (
+                  <option key={parentesco.value} value={parentesco.value}>
+                    {parentesco.label}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="grid gap-2 text-sm font-medium text-(--text)">
               Data de nascimento
-              <input name="data" type="date" required defaultValue={todayAsInputDate()} className={inputClass} />
+              <input name="dataNasc" type="date" required defaultValue={todayAsInputDate()} className={inputClass} />
             </label>
           </div>
         </section>

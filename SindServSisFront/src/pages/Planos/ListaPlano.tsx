@@ -1,14 +1,13 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import {
   ArrowDown,
   ArrowUp,
-  ChevronsUpDown,
-  Download,
+  ArrowUpDown,
+  Eye,
   Pencil,
   Plus,
-  RefreshCw,
-  Search,
+  Power,
   Trash2,
   X,
 } from "lucide-react";
@@ -21,11 +20,20 @@ import {
   listarPlanosApi,
 } from "../../services/catalogos";
 import { toast } from "react-toastify";
+import { useTableManager } from "../../hooks/useTableManager";
+import { exportCsv } from "../../utils/exportData";
+import { TableHeader } from "../../components/Table/TableHeader";
+import { TablePagination } from "../../components/Table/TablePagination";
+import { TableEmptyState, TableSkeleton } from "../../components/Table/TableStates";
+import { TableToolbar } from "../../components/Table/TableToolbar";
+import { tableFilterClass } from "../../components/Table/tableStyles";
+import { StatusBadge } from "../../components/Table/StatusBadge";
 
 export type Plano = {
   id: number | string;
   operadoraId?: number | string;
   operadoraNome: string;
+  registroANS?: string;
   nome: string;
   acomodacao: string;
   abrangencia: string;
@@ -81,10 +89,6 @@ const iconButtonClass =
   "flex h-10 w-10 items-center justify-center rounded-full bg-(--bg) text-(--text) shadow-sm ring-1 ring-(--border) hover:bg-(--bg-second)";
 const inputClass =
   "h-11 w-full rounded-lg border border-(--border) bg-white px-3 text-(--text) outline-none focus:ring-2 focus:ring-(--surface)";
-
-function csvEscape(value: string) {
-  return `"${value.replace(/"/g, '""')}"`;
-}
 
 function formatarPreco(valor: number | null) {
   if (valor === null) return "Preço indisponível";
@@ -145,14 +149,9 @@ export function ListaPlano({
       ),
     [planos],
   );
-  const [searchTerm, setSearchTerm] = useState("");
-  const deferredSearchTerm = useDeferredValue(searchTerm);
   const [statusFilter, setStatusFilter] = useState("todos");
   const [operadoraFilter, setOperadoraFilter] = useState("");
-  const [sortConfig, setSortConfig] = useState<{
-    column: SortColumn;
-    descending: boolean;
-  }>({ column: "nome", descending: false });
+  const [coparticipacaoFilter, setCoparticipacaoFilter] = useState("todos");
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isLoading, setIsLoading] = useState(planosExternos === undefined);
   const [updatingId, setUpdatingId] = useState<Plano["id"] | null>(null);
@@ -163,6 +162,26 @@ export function ListaPlano({
   const [isLoadingOperadoras, setIsLoadingOperadoras] = useState(false);
   const [isSavingEdicao, setIsSavingEdicao] = useState(false);
   const [nextFaixaKey, setNextFaixaKey] = useState(1);
+  const opcoesOperadoras = useMemo(
+    () =>
+      operadoras.length > 0
+        ? operadoras.map((operadora) => ({
+            id: String(operadora.id),
+            nome: operadora.nome,
+          }))
+        : [
+            ...new Map(
+              planos.map((plano) => [
+                String(plano.operadoraId ?? plano.operadoraNome),
+                {
+                  id: String(plano.operadoraId ?? plano.operadoraNome),
+                  nome: plano.operadoraNome,
+                },
+              ]),
+            ).values(),
+          ],
+    [operadoras, planos],
+  );
 
   useEffect(() => {
     if (operadoras.length > 0) setOperadorasEdicao(operadoras);
@@ -186,58 +205,44 @@ export function ListaPlano({
       .finally(() => setIsLoading(false));
   }, [planosExternos]);
 
-  const planosFiltrados = useMemo(() => {
-    const termo = deferredSearchTerm.trim().toLocaleLowerCase("pt-BR");
-
-    return planos
-      .filter((plano) => {
-        const correspondeBusca =
-          !termo ||
-          [
-            plano.nome,
-            plano.operadoraNome,
-            plano.coparticipacao === undefined
-              ? ""
-              : plano.coparticipacao
-                ? "com coparticipacao"
-                : "sem coparticipacao",
-          ].some((valor) => valor.toLocaleLowerCase("pt-BR").includes(termo));
-        const correspondeStatus =
+  const planosPorFiltro = useMemo(
+    () =>
+      planos.filter((plano) => {
+        const statusMatches =
           statusFilter === "todos" ||
           (statusFilter === "ativos" ? plano.ativo : !plano.ativo);
-        const correspondeOperadora =
-          !operadoraFilter || String(plano.operadoraId) === operadoraFilter;
-
-        return (
-          correspondeBusca && correspondeStatus && correspondeOperadora
-        );
-      })
-      .sort((a, b) => {
-        const first = valorOrdenacao(a, sortConfig.column, menorPrecoPorPlano);
-        const second = valorOrdenacao(b, sortConfig.column, menorPrecoPorPlano);
-        const comparison =
-          typeof first === "number" && typeof second === "number"
-            ? first - second
-            : String(first).localeCompare(String(second), "pt-BR", {
-                numeric: true,
-                sensitivity: "base",
-              });
-        return comparison * (sortConfig.descending ? -1 : 1);
-      });
-  }, [
-    menorPrecoPorPlano,
-    operadoraFilter,
-    planos,
-    deferredSearchTerm,
-    sortConfig,
-    statusFilter,
-  ]);
-
-  const ordenarPor = (column: SortColumn) => {
-    setSortConfig((current) => ({
-      column,
-      descending: current.column === column ? !current.descending : false,
-    }));
+        const operatorKey = String(plano.operadoraId ?? plano.operadoraNome);
+        const operatorMatches =
+          !operadoraFilter || operatorKey === operadoraFilter;
+        const coparticipacaoMatches =
+          coparticipacaoFilter === "todos" ||
+          (coparticipacaoFilter === "com" && plano.coparticipacao === true) ||
+          (coparticipacaoFilter === "sem" && plano.coparticipacao === false);
+        return statusMatches && operatorMatches && coparticipacaoMatches;
+      }),
+    [coparticipacaoFilter, operadoraFilter, planos, statusFilter],
+  );
+  const searchableText = useCallback(
+    (plano: Plano) =>
+      `${plano.nome} ${plano.operadoraNome} ${plano.registroANS ?? ""} ${plano.coparticipacao ? "com coparticipacao" : "sem coparticipacao"}`,
+    [],
+  );
+  const sortValue = useCallback(
+    (plano: Plano, key: string) =>
+      valorOrdenacao(plano, key as SortColumn, menorPrecoPorPlano),
+    [menorPrecoPorPlano],
+  );
+  const table = useTableManager(planosPorFiltro, {
+    searchableText,
+    sortValue,
+    initialSort: { key: "nome", direction: "asc" },
+    filtersKey: `${statusFilter}:${operadoraFilter}:${coparticipacaoFilter}`,
+  });
+  const limparFiltros = () => {
+    table.setSearchTerm("");
+    setStatusFilter("todos");
+    setOperadoraFilter("");
+    setCoparticipacaoFilter("todos");
   };
 
   const atualizarLista = async () => {
@@ -474,17 +479,14 @@ export function ListaPlano({
     }
   };
 
-  const exportarCsv = () => {
-    const csv = [
-      [
-        "Plano",
-        "Operadora",
-        "Faixas etárias",
-        "Status",
-      ],
-      ...planosFiltrados.map((plano) => [
+  const exportarCsv = () =>
+    exportCsv(
+      "planos.csv",
+      ["Plano", "Operadora", "Registro ANS", "Faixas etárias", "Status"],
+      table.filteredData.map((plano) => [
         plano.nome,
         plano.operadoraNome,
+        plano.registroANS ?? "",
         plano.faixasEtarias
           .map(
             (faixa) =>
@@ -493,133 +495,90 @@ export function ListaPlano({
           .join(" | "),
         plano.ativo ? "Ativo" : "Inativo",
       ]),
-    ]
-      .map((row) => row.map(csvEscape).join(";"))
-      .join("\r\n");
-    const url = URL.createObjectURL(
-      new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }),
     );
-    const link = document.createElement("a");
-
-    link.href = url;
-    link.download = "planos.csv";
-    link.click();
-    URL.revokeObjectURL(url);
-  };
 
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-6 font-sans">
-      <div className="rounded-[2rem] border border-(--border) bg-(--bg-second) p-6 shadow-sm">
-        <header className="mb-6">
-          <h1 className="text-3xl font-bold text-(--text)">Planos cadastrados</h1>
-          <p className="mt-2 text-sm text-(--muted)">
-            Consulte planos, operadoras, coparticipação e preços por faixa etária.
-          </p>
-        </header>
-
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <label className={controlClass}>
-              <span className="sr-only">Filtrar planos por status</span>
-              <select
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-                className="cursor-pointer bg-transparent outline-none"
-              >
-                <option value="todos">Todos os status</option>
-                <option value="ativos">Ativos</option>
-                <option value="inativos">Inativos</option>
-              </select>
-            </label>
-
-            {operadoras.length > 0 && (
-              <label className={controlClass}>
-                <span className="sr-only">Filtrar planos por operadora</span>
-                <select
-                  value={operadoraFilter}
-                  onChange={(event) => setOperadoraFilter(event.target.value)}
-                  className="max-w-48 cursor-pointer bg-transparent outline-none"
-                >
-                  <option value="">Todas as operadoras</option>
-                  {operadoras.map((operadora) => (
-                    <option key={operadora.id} value={operadora.id}>
-                      {operadora.nome}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-
-            <div className="relative flex items-center">
-              <Search
-                size={16}
-                aria-hidden="true"
-                className="absolute left-3 text-(--muted)"
-              />
-              <input
-                type="search"
-                aria-label="Pesquisar planos"
-                placeholder="Pesquisar planos..."
-                value={searchTerm}
-                onChange={(event) => setSearchTerm(event.target.value)}
-                className="w-64 rounded-full bg-(--bg) py-2 pl-9 pr-4 text-sm text-(--text) outline-none ring-1 ring-(--border) focus:ring-2 focus:ring-(--surface)"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className={controlClass}
-              onClick={exportarCsv}
+      <div className="table-print-root rounded-[2rem] border border-(--border) bg-white p-6 shadow-sm">
+        <TableHeader
+          title="Planos cadastrados"
+          description="Consulte planos, operadoras, coparticipação e preços por faixa etária."
+          isRefreshing={isRefreshing || isLoading}
+          onRefresh={() => void atualizarLista()}
+          onExport={exportarCsv}
+          onCreate={onRequestCreate}
+          createLabel="Novo plano"
+        />
+        <TableToolbar
+          searchTerm={table.searchTerm}
+          onSearchChange={table.setSearchTerm}
+          searchLabel="Buscar por nome do plano, operadora ou Registro ANS"
+          placeholder="Nome do plano, operadora, Registro ANS..."
+          hasActiveFilters={
+            Boolean(table.searchTerm) ||
+            statusFilter !== "todos" ||
+            Boolean(operadoraFilter) ||
+            coparticipacaoFilter !== "todos"
+          }
+          onClearFilters={limparFiltros}
+          visibleCount={table.paginatedData.length}
+          totalCount={table.totalCount}
+          totalLabel="planos"
+        >
+          <label>
+            <span className="sr-only">Filtrar por coparticipação</span>
+            <select
+              value={coparticipacaoFilter}
+              onChange={(event) => setCoparticipacaoFilter(event.target.value)}
+              className={tableFilterClass}
             >
-              <Download size={16} aria-hidden="true" />
-              Exportar CSV
-            </button>
-            <button
-              type="button"
-              className={iconButtonClass}
-              aria-label="Atualizar lista de planos"
-              title="Atualizar lista"
-              onClick={atualizarLista}
-              disabled={isRefreshing}
+              <option value="todos">Todas as coparticipações</option>
+              <option value="com">Com coparticipação</option>
+              <option value="sem">Sem coparticipação</option>
+            </select>
+          </label>
+          <label>
+            <span className="sr-only">Filtrar por operadora</span>
+            <select
+              value={operadoraFilter}
+              onChange={(event) => setOperadoraFilter(event.target.value)}
+              className={tableFilterClass}
             >
-              <RefreshCw
-                size={16}
-                className={isRefreshing ? "animate-spin" : ""}
-                aria-hidden="true"
-              />
-            </button>
-            <button
-              type="button"
-              className={controlClass}
-              onClick={onRequestCreate}
+              <option value="">Todas as operadoras</option>
+              {opcoesOperadoras.map((operadora) => (
+                <option key={operadora.id} value={operadora.id}>
+                  {operadora.nome}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="sr-only">Filtrar por status</span>
+            <select
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value)}
+              className={tableFilterClass}
             >
-              <Plus size={16} aria-hidden="true" />
-              Cadastrar plano
-            </button>
-          </div>
-        </div>
-
-        <p className="mb-2 text-sm text-(--muted)" aria-live="polite">
-          {isLoading
-            ? "Carregando planos..."
-            : `${planosFiltrados.length} plano(s) encontrado(s)`}
-        </p>
+              <option value="todos">Todos os status</option>
+              <option value="ativos">Ativos</option>
+              <option value="inativos">Inativos</option>
+            </select>
+          </label>
+        </TableToolbar>
 
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] border-separate border-spacing-y-2 text-left text-sm">
             <thead>
               <tr className="text-(--muted)">
                 {columns.map((column) => {
-                  const isSorted = sortConfig.column === column.key;
+                  const isSorted = table.sortConfig?.key === column.key;
                   return (
                     <th
                       key={column.key}
                       scope="col"
                       aria-sort={
                         isSorted
-                          ? sortConfig.descending
+                          ? table.sortConfig?.direction === "desc"
                             ? "descending"
                             : "ascending"
                           : "none"
@@ -628,34 +587,32 @@ export function ListaPlano({
                     >
                       <button
                         type="button"
-                        onClick={() => ordenarPor(column.key)}
+                        onClick={() => table.sortBy(column.key)}
                         className="inline-flex items-center gap-1 rounded px-1 py-1 text-left hover:bg-(--bg-second) hover:text-(--text) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--border)"
                       >
                         {column.label}
                         {isSorted ? (
-                          sortConfig.descending ? (
+                          table.sortConfig?.direction === "desc" ? (
                             <ArrowDown size={14} aria-hidden="true" />
                           ) : (
                             <ArrowUp size={14} aria-hidden="true" />
                           )
                         ) : (
-                          <ChevronsUpDown
-                            size={14}
-                            aria-hidden="true"
-                            className="opacity-60"
-                          />
+                          <ArrowUpDown size={14} aria-hidden="true" />
                         )}
                       </button>
                     </th>
                   );
                 })}
-                <th scope="col" className="px-4 pb-3 text-center font-medium">
+                <th scope="col" className="px-4 pb-3 text-right font-medium">
                   Ações
                 </th>
               </tr>
             </thead>
             <tbody>
-              {planosFiltrados.map((plano) => {
+              {isLoading ? (
+                <TableSkeleton columns={columns.length + 1} />
+              ) : table.paginatedData.map((plano) => {
                 const menorPreco = menorPrecoPorPlano.get(plano.id) ?? null;
 
                 return (
@@ -680,23 +637,18 @@ export function ListaPlano({
                         : formatarPreco(menorPreco)}
                     </td>
                     <td className="px-4 py-4">
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-(--bg-second-2) px-3 py-1 text-xs font-medium">
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            plano.ativo ? "bg-(--border)" : "bg-(--muted)"
-                          }`}
-                        />
-                        {plano.ativo ? "Ativo" : "Inativo"}
-                      </span>
+                      <StatusBadge active={plano.ativo} />
                     </td>
-                    <td className="rounded-r-xl px-4 py-4 text-center">
-                      <div className="flex items-center justify-center gap-2">
+                    <td className="rounded-r-xl px-4 py-4 text-right">
+                      <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
-                          className="rounded-full px-3 py-2 text-sm font-medium text-(--text) hover:bg-(--bg-second) focus-visible:outline-2 focus-visible:outline-(--border)"
+                          className={iconButtonClass}
+                          title="Ver detalhes e preços"
+                          aria-label={`Ver detalhes do plano ${plano.nome}`}
                           onClick={() => setDetailsPlano(plano)}
                         >
-                          Ver preços
+                          <Eye size={14} aria-hidden="true" />
                         </button>
                         <button
                           type="button"
@@ -719,7 +671,7 @@ export function ListaPlano({
                           className={iconButtonClass}
                           onClick={() => alternarStatus(plano)}
                         >
-                          <RefreshCw
+                          <Power
                             size={14}
                             className={
                               updatingId === plano.id ? "animate-spin" : ""
@@ -732,25 +684,33 @@ export function ListaPlano({
                   </tr>
                 );
               })}
-              {planosFiltrados.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={columns.length + 1}
-                    className="rounded-xl bg-(--bg) px-4 py-10 text-center text-(--muted)"
-                  >
-                    {isLoading
-                      ? "Carregando planos..."
-                      : "Nenhum plano encontrado com esses filtros."}
-                  </td>
-                </tr>
+              {!isLoading && table.totalCount === 0 && (
+                <TableEmptyState
+                  colSpan={columns.length + 1}
+                  title="Nenhum plano encontrado"
+                  onClear={table.searchTerm || statusFilter !== "todos" || operadoraFilter || coparticipacaoFilter !== "todos" ? limparFiltros : undefined}
+                  onCreate={onRequestCreate}
+                  createLabel="Novo plano"
+                />
               )}
             </tbody>
           </table>
         </div>
+        <div className="table-print-hide">
+          <TablePagination
+            currentPage={table.currentPage}
+            totalPages={table.totalPages}
+            pageSize={table.pageSize}
+            totalCount={table.totalCount}
+            onPageSizeChange={table.setPageSize}
+            onPrevious={table.previousPage}
+            onNext={table.nextPage}
+          />
+        </div>
       </div>
 
       {detailsPlano && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="table-print-hide fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <section
             role="dialog"
             aria-modal="true"
@@ -831,7 +791,7 @@ export function ListaPlano({
       )}
 
       {planoEdicao && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4">
+        <div className="table-print-hide fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4">
           <section
             role="dialog"
             aria-modal="true"

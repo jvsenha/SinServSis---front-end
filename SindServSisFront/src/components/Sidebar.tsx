@@ -1,4 +1,8 @@
 import { useState } from "react";
+import { LogOut } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { toast } from "react-toastify";
+import { logout } from "../services/auth";
 
 type SideItem = {
   label: string;
@@ -14,9 +18,30 @@ type SideProps = {
 
 export function Sidebar({ title, items, selectedItem, onSelect }: SideProps) {
   const [expandedItem, setExpandedItem] = useState<string | null>(null);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const navigate = useNavigate();
+
+  const handleLogout = async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+
+    try {
+      await logout();
+      toast.success("Você saiu da sua conta.");
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? `Sessão encerrada neste navegador, mas não foi possível confirmar a revogação no servidor: ${error.message}`
+          : "Sessão encerrada neste navegador, mas não foi possível confirmar a revogação no servidor.",
+      );
+    } finally {
+      navigate("/login", { replace: true });
+      setIsLoggingOut(false);
+    }
+  };
 
   return (
-    <div className="flex flex-col w-75 h-screen text-text border-r-2 border-(--border)">
+    <div className="flex h-screen w-75 flex-col border-r-2 border-(--border) text-text">
       <h1 className="text-4xl font-bold text-(--text) hover:text-(--muted) transition-colors pl-6 pt-5 mb-30">
         {title}
       </h1>
@@ -68,6 +93,17 @@ export function Sidebar({ title, items, selectedItem, onSelect }: SideProps) {
           </li>
         ))}
       </ul>
+      <div className="border-t border-(--border) p-5">
+        <button
+          type="button"
+          onClick={() => void handleLogout()}
+          disabled={isLoggingOut}
+          className="flex min-h-12 w-full items-center gap-3 rounded-lg px-4 py-3 text-left text-base font-semibold text-(--text) transition-colors hover:bg-(--bg-second) disabled:cursor-wait disabled:opacity-60"
+        >
+          <LogOut size={20} aria-hidden="true" />
+          {isLoggingOut ? "Saindo..." : "Sair"}
+        </button>
+      </div>
     </div>
   );
 }

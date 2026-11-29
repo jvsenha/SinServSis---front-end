@@ -1,12 +1,12 @@
 import { Navbar } from "../components/NavbarHome";
 import { useNavigate } from "react-router-dom";
-import { AUTH_TOKEN_STORAGE_KEY } from "../services/api";
+import { getValidAuthToken } from "../services/api";
 
 export default function Home() {
   const navigate = useNavigate();
 
   const irParaAreaRestrita = () => {
-    const token = localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+    const token = getValidAuthToken();
     navigate(token ? "/dashboard" : "/login");
   };
 

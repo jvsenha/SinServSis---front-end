@@ -3,7 +3,7 @@ import InputForm from "../components/InputForm";
 import { ButtonCustom } from "../components/Button";
 import { useNavigate } from "react-router-dom";
 import { login } from "../services/auth";
-import { AUTH_TOKEN_STORAGE_KEY } from "../services/api";
+import { getValidAuthToken } from "../services/api";
 import { toast } from "react-toastify";
 
 export default function Login() {
@@ -13,7 +13,7 @@ export default function Login() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    if (localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)) {
+    if (getValidAuthToken()) {
       navigate("/dashboard", { replace: true });
     }
   }, [navigate]);

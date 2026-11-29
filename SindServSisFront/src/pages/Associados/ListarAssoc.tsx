@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
   useState,
@@ -9,17 +8,22 @@ import type { FormEvent } from "react";
 import type { Associado, AssociadoStatus } from "./associadosData";
 import { alterarStatus, listarAssociados } from "../../services/associados";
 import { toast } from "react-toastify";
+import { useTableManager } from "../../hooks/useTableManager";
+import { exportCsv } from "../../utils/exportData";
+import { TableHeader } from "../../components/Table/TableHeader";
+import { TablePagination } from "../../components/Table/TablePagination";
+import { TableEmptyState, TableSkeleton } from "../../components/Table/TableStates";
+import { TableToolbar } from "../../components/Table/TableToolbar";
+import { tableFilterClass } from "../../components/Table/tableStyles";
+import { StatusBadge } from "../../components/Table/StatusBadge";
 import {
   ArrowDown,
   ArrowUp,
+  ArrowUpDown,
   Check,
-  ChevronsUpDown,
-  Download,
-  Edit,
-  MoreHorizontal,
-  Plus,
-  RefreshCw,
-  Search,
+  Eye,
+  Pencil,
+  Power,
   X,
 } from "lucide-react";
 
@@ -41,8 +45,6 @@ const columns = [
   { key: "telefone", label: "Telefone" },
   { key: "status", label: "Status" },
 ] as const;
-
-type SortColumn = (typeof columns)[number]["key"];
 
 const emptyForm: AssociadoForm = {
   nome: "",
@@ -72,8 +74,15 @@ function isAssociadoAtivo(associado: Associado) {
   );
 }
 
-function csvEscape(value: string) {
-  return `"${value.replace(/"/g, '""')}"`;
+function statusDoAssociado(associado: Associado): boolean | null {
+  if (isAssociadoAtivo(associado)) return true;
+  if (
+    associado.status === false ||
+    associado.status === "STATUS_INATIVO"
+  ) {
+    return false;
+  }
+  return null;
 }
 
 export function ListarAssoc({
@@ -89,18 +98,13 @@ export function ListarAssoc({
   const [isLoading, setIsLoading] = useState(associadosExternos === undefined);
   const [selectedIds, setSelectedIds] = useState<Array<Associado["id"]>>([]);
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const [searchTerm, setSearchTerm] = useState("");
-  const deferredSearchTerm = useDeferredValue(searchTerm);
   const [localFilter, setLocalFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("todos");
+  const [vinculoFilter, setVinculoFilter] = useState("");
   const [visibleColumns, setVisibleColumns] = useState<string[]>(
     columns.map((column) => column.key),
   );
   const [columnsOpen, setColumnsOpen] = useState(false);
-  const [sortConfig, setSortConfig] = useState<{
-    column: SortColumn;
-    descending: boolean;
-  }>({ column: "nome", descending: false });
   const [editingAssociado, setEditingAssociado] = useState<Associado | null>(
     null,
   );
@@ -123,51 +127,43 @@ export function ListarAssoc({
     [associados],
   );
 
-  const associadosFiltrados = useMemo(() => {
-    const termo = deferredSearchTerm.trim().toLocaleLowerCase("pt-BR");
-
-    return associados
-      .filter((associado) => {
-        const correspondeBusca =
-          !termo ||
-          [
-            associado.nome,
-            associado.email,
-            associado.matricula,
-            associado.cargo,
-            associado.localDeTrabalho,
-            associado.telefone,
-            associado.cpf,
-          ]
-            .filter(Boolean)
-            .some((valor) =>
-              valor!.toLocaleLowerCase("pt-BR").includes(termo),
-            );
-        const correspondeLocal =
-          !localFilter || associado.localDeTrabalho === localFilter;
-        const correspondeStatus =
-          statusFilter === "todos" ||
-          (statusFilter === "ativos"
-            ? isAssociadoAtivo(associado)
-            : !isAssociadoAtivo(associado));
-
-        return correspondeBusca && correspondeLocal && correspondeStatus;
-      })
-      .sort((a, b) => {
-        const first = a[sortConfig.column];
-        const second = b[sortConfig.column];
-        const comparison =
-          typeof first === "boolean" && typeof second === "boolean"
-            ? Number(first) - Number(second)
-            : String(first ?? "").localeCompare(
-                String(second ?? ""),
-                "pt-BR",
-                { numeric: true, sensitivity: "base" },
-              );
-
-        return comparison * (sortConfig.descending ? -1 : 1);
-      });
-  }, [associados, deferredSearchTerm, localFilter, sortConfig, statusFilter]);
+  const vinculos = useMemo(
+    () =>
+      [...new Set(
+        associados
+          .map((associado) => associado.vinculoDeTrabalho)
+          .filter((vinculo): vinculo is string => Boolean(vinculo)),
+      )].sort((a, b) => a.localeCompare(b, "pt-BR")),
+    [associados],
+  );
+  const associadosPorFiltro = useMemo(
+    () =>
+      associados.filter(
+        (associado) =>
+          (!localFilter || associado.localDeTrabalho === localFilter) &&
+          (!vinculoFilter || associado.vinculoDeTrabalho === vinculoFilter) &&
+          (statusFilter === "todos" ||
+            (statusFilter === "ativos" && isAssociadoAtivo(associado)) ||
+            (statusFilter === "inativos" && !isAssociadoAtivo(associado))),
+      ),
+    [associados, localFilter, statusFilter, vinculoFilter],
+  );
+  const searchableText = useCallback(
+    (associado: Associado) =>
+      `${associado.nome} ${associado.email ?? ""} ${associado.cpf ?? ""} ${associado.matricula ?? ""} ${associado.cargo ?? ""} ${associado.localDeTrabalho ?? ""} ${associado.telefone ?? ""}`,
+    [],
+  );
+  const sortValue = useCallback((associado: Associado, key: string) => {
+    if (key === "status") return isAssociadoAtivo(associado);
+    return associado[key as keyof Associado];
+  }, []);
+  const table = useTableManager(associadosPorFiltro, {
+    searchableText,
+    sortValue,
+    initialSort: { key: "nome", direction: "asc" },
+    filtersKey: `${localFilter}:${statusFilter}:${vinculoFilter}`,
+  });
+  const associadosFiltrados = table.filteredData;
 
   const abrirCadastro = () => {
     if (onRequestCreate) {
@@ -184,14 +180,6 @@ export function ListarAssoc({
         ? current.filter((column) => column !== key)
         : [...current, key],
     );
-  };
-
-  const ordenarPor = (column: SortColumn) => {
-    setSortConfig((current) => ({
-      column,
-      descending:
-        current.column === column ? !current.descending : column === "status",
-    }));
   };
 
   const alternarSelecao = (id: Associado["id"]) => {
@@ -218,28 +206,33 @@ export function ListarAssoc({
     });
   };
 
-  const exportarCsv = () => {
-    const headers = columns.map((column) => column.label);
-    const rows = associadosFiltrados.map((associado) => [
-      associado.nome,
-      associado.matricula ?? "",
-      associado.cargo ?? "",
-      associado.localDeTrabalho ?? "",
-      associado.telefone ?? "",
-      isAssociadoAtivo(associado) ? "Ativo" : "Inativo",
-    ]);
-    const csv = [headers, ...rows]
-      .map((row) => row.map((value) => csvEscape(value)).join(";"))
-      .join("\r\n");
-    const link = document.createElement("a");
-    const url = URL.createObjectURL(
-      new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }),
+  const exportarCsv = () =>
+    exportCsv(
+      "associados.csv",
+      [
+        ...columns.map((column) => column.label),
+        "E-mail",
+        "CPF",
+        "Vínculo de trabalho",
+      ],
+      table.filteredData.map((associado) => [
+        associado.nome,
+        associado.matricula ?? "",
+        associado.cargo ?? "",
+        associado.localDeTrabalho ?? "",
+        associado.telefone ?? "",
+        isAssociadoAtivo(associado) ? "Ativo" : "Inativo",
+        associado.email ?? "",
+        associado.cpf ?? "",
+        associado.vinculoDeTrabalho ?? "",
+      ]),
     );
 
-    link.href = url;
-    link.download = "associados.csv";
-    link.click();
-    URL.revokeObjectURL(url);
+  const limparFiltros = () => {
+    table.setSearchTerm("");
+    setLocalFilter("");
+    setVinculoFilter("");
+    setStatusFilter("todos");
   };
 
   const atualizarLista = useCallback(async () => {
@@ -347,153 +340,137 @@ export function ListarAssoc({
 
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-6 font-sans">
-      <div className="rounded-[2rem] border border-(--border) bg-white p-6 shadow-sm">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <button
-                type="button"
-                className={`${controlClass} min-w-32 justify-between`}
-                aria-expanded={columnsOpen}
-                aria-haspopup="dialog"
-                onClick={() => setColumnsOpen((open) => !open)}
-              >
-                <span>Colunas</span>
-                <span className="rounded-full bg-(--bg-second) px-2 py-0.5 text-xs">
-                  {visibleColumns.length}/{columns.length}
-                </span>
-                <ChevronsUpDown size={14} className="shrink-0 text-(--muted)" />
-              </button>
-              {columnsOpen && (
-                <div
-                  role="dialog"
-                  aria-label="Escolher colunas visíveis"
-                  className="absolute left-0 z-30 mt-2 w-60 rounded-xl border border-(--border) bg-(--bg) p-3 text-(--text) shadow-xl"
-                >
-                  <div className="mb-2 flex items-center justify-between border-b border-(--border) pb-2">
-                    <span className="text-sm font-semibold">Colunas visíveis</span>
-                    <button
-                      type="button"
-                      className="text-xs font-medium text-(--muted) underline-offset-2 hover:underline"
-                      onClick={() =>
-                        setVisibleColumns(
-                          visibleColumns.length === columns.length
-                            ? []
-                            : columns.map((column) => column.key),
-                        )
-                      }
-                    >
-                      {visibleColumns.length === columns.length
-                        ? "Limpar"
-                        : "Todas"}
-                    </button>
-                  </div>
-                  <div className="grid gap-1">
-                    {columns.map((column) => {
-                      const checked = visibleColumns.includes(column.key);
-                      return (
-                        <label
-                          key={column.key}
-                          className="flex min-h-9 cursor-pointer items-center gap-3 rounded-lg px-2 text-sm hover:bg-(--bg-second)"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => alternarColuna(column.key)}
-                            className={toggleClass(checked)}
-                          />
-                          <span>{column.label}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <label className={controlClass}>
-              <span className="sr-only">Filtrar por local</span>
-              <select
-                value={localFilter}
-                onChange={(event) => setLocalFilter(event.target.value)}
-                className="cursor-pointer bg-transparent outline-none"
-              >
-                <option value="">Todos os locais</option>
-                {locais.map((local) => (
-                  <option key={local} value={local}>
-                    {local}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className={controlClass}>
-              <span className="sr-only">Filtrar por status</span>
-              <select
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-                className="cursor-pointer bg-transparent outline-none"
-              >
-                <option value="todos">Todos os status</option>
-                <option value="ativos">Ativos</option>
-                <option value="inativos">Inativos</option>
-              </select>
-            </label>
-
-            <div className="relative ml-2 flex items-center">
-              <Search size={16} className="absolute left-3 text-(--muted)" />
-              <input
-                type="search"
-                placeholder="Pesquisar..."
-                aria-label="Pesquisar associados"
-                className="w-64 rounded-full bg-(--bg) py-2 pl-9 pr-4 text-sm text-(--text) outline-none ring-1 ring-(--border) focus:ring-2 focus:ring-(--surface)"
-                value={searchTerm}
-                onChange={(event) => setSearchTerm(event.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              className={iconButtonClass}
-              title="Adicionar associado"
-              aria-label="Adicionar associado"
-              onClick={abrirCadastro}
-            >
-              <Plus size={18} />
-            </button>
+      <div className="table-print-root rounded-[2rem] border border-(--border) bg-white p-6 shadow-sm">
+        <TableHeader
+          title="Associados"
+          description="Consulte e gerencie os associados cadastrados."
+          isRefreshing={isLoading}
+          onRefresh={() => void atualizarLista()}
+          onExport={exportarCsv}
+          onCreate={abrirCadastro}
+          createLabel="Novo associado"
+        />
+        <TableToolbar
+          searchTerm={table.searchTerm}
+          onSearchChange={table.setSearchTerm}
+          searchLabel="Buscar por nome, CPF, matrícula ou e-mail"
+          placeholder="Nome, CPF, matrícula ou e-mail..."
+          hasActiveFilters={
+            Boolean(table.searchTerm) ||
+            Boolean(localFilter) ||
+            Boolean(vinculoFilter) ||
+            statusFilter !== "todos"
+          }
+          onClearFilters={limparFiltros}
+          visibleCount={table.paginatedData.length}
+          totalCount={table.totalCount}
+          totalLabel="associados"
+        >
+          <div className="table-print-hide relative">
             <button
               type="button"
               className={controlClass}
-              onClick={exportarCsv}
+              aria-expanded={columnsOpen}
+              aria-haspopup="dialog"
+              onClick={() => setColumnsOpen((open) => !open)}
             >
-              <span className="flex items-center gap-2">
-                <Download size={16} /> Exportar CSV
+              <span>Colunas</span>
+              <span className="rounded-full bg-(--bg-second) px-2 py-0.5 text-xs">
+                {visibleColumns.length}/{columns.length}
               </span>
             </button>
-            <button
-              type="button"
-              className={iconButtonClass}
-              title="Atualizar lista"
-              aria-label="Atualizar lista"
-              disabled={isLoading}
-              onClick={atualizarLista}
-            >
-              <RefreshCw
-                size={16}
-                className={isLoading ? "animate-spin" : undefined}
-              />
-            </button>
+            {columnsOpen && (
+              <div
+                role="dialog"
+                aria-label="Escolher colunas visíveis"
+                className="absolute left-0 z-30 mt-2 w-60 rounded-xl border border-(--border) bg-(--bg) p-3 text-(--text) shadow-xl"
+              >
+                <div className="mb-2 flex items-center justify-between border-b border-(--border) pb-2">
+                  <span className="text-sm font-semibold">Colunas visíveis</span>
+                  <button
+                    type="button"
+                    className="text-xs font-medium text-(--muted) underline-offset-2 hover:underline"
+                    onClick={() =>
+                      setVisibleColumns(
+                        visibleColumns.length === columns.length
+                          ? []
+                          : columns.map((column) => column.key),
+                      )
+                    }
+                  >
+                    {visibleColumns.length === columns.length ? "Limpar" : "Todas"}
+                  </button>
+                </div>
+                <div className="grid gap-1">
+                  {columns.map((column) => {
+                    const checked = visibleColumns.includes(column.key);
+                    return (
+                      <label
+                        key={column.key}
+                        className="flex min-h-9 cursor-pointer items-center gap-3 rounded-lg px-2 text-sm hover:bg-(--bg-second)"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => alternarColuna(column.key)}
+                          className={toggleClass(checked)}
+                        />
+                        <span>{column.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
-        </div>
-
-        <div className="mb-2 text-sm text-(--muted)" aria-live="polite">
-          {isLoading
-            ? "Carregando associados..."
-            : `${associadosFiltrados.length} associado(s) encontrado(s)`}
-          {selectedIds.length > 0 && ` · ${selectedIds.length} selecionado(s)`}
-        </div>
+          <label>
+            <span className="sr-only">Filtrar por vínculo de trabalho</span>
+            <select
+              value={vinculoFilter}
+              onChange={(event) => setVinculoFilter(event.target.value)}
+              className={tableFilterClass}
+            >
+              <option value="">Todos os vínculos</option>
+              {vinculos.map((vinculo) => (
+                <option key={vinculo} value={vinculo}>
+                  {vinculo}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="sr-only">Filtrar por local de trabalho</span>
+            <select
+              value={localFilter}
+              onChange={(event) => setLocalFilter(event.target.value)}
+              className={tableFilterClass}
+            >
+              <option value="">Todos os locais</option>
+              {locais.map((local) => (
+                <option key={local} value={local}>
+                  {local}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="sr-only">Filtrar por status</span>
+            <select
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value)}
+              className={tableFilterClass}
+            >
+              <option value="todos">Todos os status</option>
+              <option value="ativos">Ativos</option>
+              <option value="inativos">Inativos</option>
+            </select>
+          </label>
+        </TableToolbar>
+        {selectedIds.length > 0 && (
+          <p className="table-print-hide mb-3 text-sm text-(--muted)">
+            {selectedIds.length} associado(s) selecionado(s)
+          </p>
+        )}
 
         <div className="overflow-x-auto px-2 py-1">
           <table className="w-full whitespace-nowrap border-separate border-spacing-y-3 text-left text-sm">
@@ -516,14 +493,14 @@ export function ListarAssoc({
                 {columns
                   .filter((column) => visibleColumns.includes(column.key))
                   .map((column) => {
-                    const isSorted = sortConfig.column === column.key;
+                    const isSorted = table.sortConfig?.key === column.key;
                     return (
                       <th
                         key={column.key}
                         className="px-4 pb-4 font-medium"
                         aria-sort={
                           isSorted
-                            ? sortConfig.descending
+                            ? table.sortConfig?.direction === "desc"
                               ? "descending"
                               : "ascending"
                             : "none"
@@ -531,10 +508,10 @@ export function ListarAssoc({
                       >
                         <button
                           type="button"
-                          onClick={() => ordenarPor(column.key)}
+                          onClick={() => table.sortBy(column.key)}
                           aria-label={`Ordenar por ${column.label}${
                             isSorted
-                              ? sortConfig.descending
+                              ? table.sortConfig?.direction === "desc"
                                 ? ", decrescente"
                                 : ", crescente"
                               : ""
@@ -543,28 +520,33 @@ export function ListarAssoc({
                         >
                           {column.label}
                           {isSorted ? (
-                            sortConfig.descending ? (
+                            table.sortConfig?.direction === "desc" ? (
                               <ArrowDown size={14} aria-hidden="true" />
                             ) : (
                               <ArrowUp size={14} aria-hidden="true" />
                             )
                           ) : (
-                            <ChevronsUpDown
-                              size={14}
-                              className="opacity-60"
-                              aria-hidden="true"
-                            />
+                            <ArrowUpDown size={14} aria-hidden="true" />
                           )}
                         </button>
                       </th>
                     );
                   })}
-                <th className="px-4 pb-4 text-center font-medium">Ações</th>
+                <th className="px-4 pb-4 text-right font-medium">Ações</th>
               </tr>
             </thead>
 
             <tbody>
-              {associadosFiltrados.map((associado) => {
+              {isLoading ? (
+                <TableSkeleton
+                  columns={
+                    2 +
+                    columns.filter((column) =>
+                      visibleColumns.includes(column.key),
+                    ).length
+                  }
+                />
+              ) : table.paginatedData.map((associado) => {
                 const selecionado = selectedIdSet.has(associado.id);
 
                 return (
@@ -624,20 +606,11 @@ export function ListarAssoc({
                     )}
                     {visibleColumns.includes("status") && (
                       <td className="px-4 py-4">
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-(--bg-second-2) px-3 py-1 text-xs font-medium text-(--text)">
-                          <span
-                            className={`h-1.5 w-1.5 rounded-full ${
-                              isAssociadoAtivo(associado)
-                                ? "bg-(--border)"
-                                : "bg-(--muted)"
-                            }`}
-                          />
-                          {isAssociadoAtivo(associado) ? "Ativo" : "Inativo"}
-                        </span>
+                        <StatusBadge active={statusDoAssociado(associado)} />
                       </td>
                     )}
-                    <td className="rounded-r-xl px-4 py-4 text-center">
-                      <div className="flex items-center justify-center gap-2">
+                    <td className="rounded-r-xl px-4 py-4 text-right">
+                      <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
                           title="Editar associado"
@@ -652,7 +625,7 @@ export function ListarAssoc({
                             setIsAdding(false);
                           }}
                         >
-                          <Edit size={14} />
+                          <Pencil size={14} />
                         </button>
                         <button
                           type="button"
@@ -669,7 +642,7 @@ export function ListarAssoc({
                           className={iconButtonClass}
                           onClick={() => alternarStatus(associado)}
                         >
-                          <RefreshCw size={14} />
+                          <Power size={14} />
                         </button>
                         <button
                           type="button"
@@ -678,37 +651,40 @@ export function ListarAssoc({
                           className={iconButtonClass}
                           onClick={() => setDetailsAssociado(associado)}
                         >
-                          <MoreHorizontal size={16} />
+                          <Eye size={16} />
                         </button>
                       </div>
                     </td>
                   </tr>
                 );
               })}
-              {associadosFiltrados.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={
-                      2 +
-                      columns.filter((column) =>
-                        visibleColumns.includes(column.key),
-                      ).length
-                    }
-                    className="rounded-xl bg-(--bg) px-4 py-10 text-center text-(--muted)"
-                  >
-                    {isLoading
-                      ? "Carregando associados..."
-                      : "Nenhum associado encontrado com esses filtros."}
-                  </td>
-                </tr>
+              {!isLoading && table.totalCount === 0 && (
+                <TableEmptyState
+                  colSpan={2 + columns.filter((column) => visibleColumns.includes(column.key)).length}
+                  title="Nenhum associado encontrado"
+                  onClear={table.searchTerm || localFilter || vinculoFilter || statusFilter !== "todos" ? limparFiltros : undefined}
+                  onCreate={abrirCadastro}
+                  createLabel="Novo associado"
+                />
               )}
             </tbody>
           </table>
         </div>
+        <div className="table-print-hide">
+          <TablePagination
+            currentPage={table.currentPage}
+            totalPages={table.totalPages}
+            pageSize={table.pageSize}
+            totalCount={table.totalCount}
+            onPageSizeChange={table.setPageSize}
+            onPrevious={table.previousPage}
+            onNext={table.nextPage}
+          />
+        </div>
       </div>
 
       {(isAdding || editingAssociado) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="table-print-hide fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <section
             role="dialog"
             aria-modal="true"
@@ -796,7 +772,7 @@ export function ListarAssoc({
       )}
 
       {detailsAssociado && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="table-print-hide fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <section
             role="dialog"
             aria-modal="true"

@@ -3,6 +3,29 @@ export const API_BASE_URL = (
 ).replace(/\/+$/, "");
 
 export const AUTH_TOKEN_STORAGE_KEY = "authToken";
+export const AUTH_SESSION_EXPIRED_EVENT = "auth:session-expired";
+
+export function getValidAuthToken(): string | null {
+  const token = localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+  if (!token) return null;
+
+  const segments = token.split(".");
+  if (segments.length === 3) {
+    try {
+      const payload = JSON.parse(
+        atob(segments[1].replace(/-/g, "+").replace(/_/g, "/")),
+      ) as { exp?: unknown };
+      if (typeof payload.exp === "number" && payload.exp * 1000 <= Date.now()) {
+        localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+        return null;
+      }
+    } catch {
+      // The API remains responsible for validating tokens with unreadable claims.
+    }
+  }
+
+  return token;
+}
 
 function collectErrorMessages(value: unknown): string[] {
   if (typeof value === "string" && value.trim()) {
@@ -52,5 +75,15 @@ export async function apiFetch(
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  return fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+  const response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+  if (
+    authenticated &&
+    token &&
+    response.status === 401 &&
+    localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) === token
+  ) {
+    localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    window.dispatchEvent(new Event(AUTH_SESSION_EXPIRED_EVENT));
+  }
+  return response;
 }

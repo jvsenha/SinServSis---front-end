@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import type { FormEvent } from "react";
-import { RefreshCw, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Trash2 } from "lucide-react";
 import { AssociadoSearchSelect } from "../../components/AssociadoSearchSelect";
+import { TableHeader } from "../../components/Table/TableHeader";
+import { TablePagination } from "../../components/Table/TablePagination";
+import { TableEmptyState, TableSkeleton } from "../../components/Table/TableStates";
+import { TableToolbar } from "../../components/Table/TableToolbar";
 import type { AssociadoOption } from "../../services/beneficiarios";
 import {
   cadastrarFicha,
@@ -10,6 +19,8 @@ import {
 } from "../../services/fichas";
 import type { FichaResponse } from "../../services/fichas";
 import { toast } from "react-toastify";
+import { useTableManager } from "../../hooks/useTableManager";
+import { exportCsv } from "../../utils/exportData";
 
 type HistoricoModo = "geral" | "mes" | "associado" | "associado-mes";
 
@@ -36,6 +47,7 @@ function formatDate(value: string) {
 }
 
 export function FichasAssoc() {
+  const formSectionRef = useRef<HTMLElement>(null);
   const [formAssociado, setFormAssociado] =
     useState<AssociadoOption | null>(null);
   const [formSelectorKey, setFormSelectorKey] = useState(0);
@@ -97,7 +109,40 @@ export function FichasAssoc() {
     void atualizarHistorico();
   }, [atualizarHistorico, refreshVersion]);
 
-  const totalFichas = useMemo(() => fichas.length, [fichas]);
+  const searchableText = useCallback(
+    (ficha: FichaResponse) =>
+      `${ficha.nomeAssociado} ${ficha.descricao} ${ficha.idAssociado}`,
+    [],
+  );
+  const sortValue = useCallback(
+    (ficha: FichaResponse, key: string) => ficha[key as keyof FichaResponse],
+    [],
+  );
+  const table = useTableManager(fichas, {
+    searchableText,
+    sortValue,
+    initialSort: { key: "dataRetirada", direction: "desc" },
+    filtersKey: `${modo}:${filtroMes}:${filtroAssociado?.id ?? ""}`,
+  });
+  const limparFiltros = () => {
+    setModo("geral");
+    setFiltroMes(currentMonth());
+    setFiltroAssociado(null);
+    setFiltroSelectorKey((key) => key + 1);
+    table.setSearchTerm("");
+  };
+  const exportarCsv = () =>
+    exportCsv(
+      "fichas.csv",
+      ["ID", "Associado", "Mês Referente", "Data de Retirada", "Descrição"],
+      table.filteredData.map((ficha) => [
+        ficha.id,
+        ficha.nomeAssociado,
+        formatMonth(ficha.mesReferente),
+        formatDate(ficha.dataRetirada),
+        ficha.descricao,
+      ]),
+    );
 
   const registrarFicha = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -140,7 +185,6 @@ export function FichasAssoc() {
   };
 
   const removerFicha = async (ficha: FichaResponse) => {
-    if (!window.confirm(`Deseja excluir a ficha #${ficha.id}?`)) return;
     setDeletingId(ficha.id);
     try {
       await deletarFicha(ficha.id);
@@ -157,25 +201,63 @@ export function FichasAssoc() {
     }
   };
 
-  const limparFiltros = () => {
-    setModo("geral");
-    setFiltroMes(currentMonth());
-    setFiltroAssociado(null);
-    setFiltroSelectorKey((key) => key + 1);
+  const confirmarExclusao = (ficha: FichaResponse) => {
+    toast(
+      ({ closeToast }) => (
+        <div role="alertdialog" aria-label={`Confirmar exclusão da ficha ${ficha.id}`}>
+          <p className="font-semibold text-(--text)">
+            Deseja excluir a ficha #{ficha.id}?
+          </p>
+          <div className="mt-3 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={closeToast}
+              className="rounded-full px-3 py-1.5 text-sm font-medium text-(--text) ring-1 ring-(--border)"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                closeToast();
+                void removerFicha(ficha);
+              }}
+              className="rounded-full bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700"
+            >
+              Excluir
+            </button>
+          </div>
+        </div>
+      ),
+      {
+        autoClose: false,
+        closeOnClick: false,
+        draggable: false,
+      },
+    );
   };
 
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-6 font-sans">
-      <header className="mb-6">
-        <h1 className="text-3xl font-bold text-(--text)">
-          Fichas e histórico de retiradas
-        </h1>
-        <p className="mt-2 text-sm text-(--muted)">
-          Registre retiradas e consulte o histórico de fichas dos associados.
-        </p>
-      </header>
+      <TableHeader
+        title="Fichas e histórico de retiradas"
+        description="Registre retiradas e consulte o histórico de fichas dos associados."
+        isRefreshing={isLoading}
+        onRefresh={() => setRefreshVersion((version) => version + 1)}
+        onExport={exportarCsv}
+        onCreate={() =>
+          formSectionRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "start",
+          })
+        }
+        createLabel="Nova ficha"
+      />
 
-      <section className="mb-6 rounded-[2rem] border border-(--border) bg-white p-6 shadow-sm">
+      <section
+        ref={formSectionRef}
+        className="table-print-hide mb-6 rounded-[2rem] border border-(--border) bg-white p-6 shadow-sm"
+      >
         <h2 className="mb-5 text-xl font-bold text-(--text)">
           Registrar nova ficha
         </h2>
@@ -220,38 +302,40 @@ export function FichasAssoc() {
         </form>
       </section>
 
-      <section className="rounded-[2rem] border border-(--border) bg-white p-6 shadow-sm">
+      <section className="table-print-root rounded-[2rem] border border-(--border) bg-white p-6 shadow-sm">
         <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-xl font-bold text-(--text)">
               Histórico de retiradas
             </h2>
             <p className="mt-1 text-sm text-(--muted)">
-              {totalFichas} ficha(s) encontrada(s)
+              Histórico de retiradas registradas
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setRefreshVersion((version) => version + 1)}
-            disabled={isLoading}
-            className={buttonClass}
-            aria-label="Atualizar histórico"
-          >
-            <RefreshCw
-              size={16}
-              className={isLoading ? "animate-spin" : undefined}
-            />
-            Atualizar
-          </button>
         </header>
 
-        <div className="mb-5 grid gap-4 md:grid-cols-2">
-          <label className="grid gap-2 text-sm font-medium text-(--text)">
-            Visualização
+        <TableToolbar
+          searchTerm={table.searchTerm}
+          onSearchChange={table.setSearchTerm}
+          searchLabel="Buscar por associado ou descrição"
+          placeholder="Nome do associado ou descrição..."
+          hasActiveFilters={
+            Boolean(table.searchTerm) ||
+            modo !== "geral" ||
+            Boolean(filtroAssociado) ||
+            (showMonth && Boolean(filtroMes))
+          }
+          onClearFilters={limparFiltros}
+          visibleCount={table.paginatedData.length}
+          totalCount={table.totalCount}
+          totalLabel="fichas"
+        >
+          <label>
+            <span className="sr-only">Modo de visualização</span>
             <select
               value={modo}
               onChange={(event) => setModo(event.target.value as HistoricoModo)}
-              className={inputClass}
+              className="h-10 rounded-full border border-(--border) bg-(--bg) px-3 text-sm text-(--text)"
             >
               <option value="geral">Histórico Geral</option>
               <option value="mes">Por Mês</option>
@@ -260,68 +344,74 @@ export function FichasAssoc() {
             </select>
           </label>
           {showMonth && (
-            <label className="grid gap-2 text-sm font-medium text-(--text)">
-              Mês referente
+            <label>
+              <span className="sr-only">Filtrar por mês</span>
               <input
                 type="month"
                 value={filtroMes}
                 onChange={(event) => setFiltroMes(event.target.value)}
-                className={inputClass}
+                className="h-10 rounded-full border border-(--border) bg-(--bg) px-3 text-sm text-(--text)"
               />
             </label>
           )}
           {showAssociado && (
-            <div className="md:col-span-2">
-              <AssociadoSearchSelect
-                key={filtroSelectorKey}
-                id="filtro-ficha-associado"
-                label="Filtrar por associado"
-                required={false}
-                onSelect={filterAssociateSelect}
-              />
-            </div>
+            <AssociadoSearchSelect
+              key={filtroSelectorKey}
+              id="filtro-ficha-associado"
+              label="Filtrar por associado"
+              required={false}
+              onSelect={filterAssociateSelect}
+            />
           )}
-          <div className="flex items-end justify-end md:col-span-2">
-            <button
-              type="button"
-              onClick={limparFiltros}
-              disabled={modo === "geral" && !filtroAssociado}
-              className="rounded-full px-5 py-2 text-sm font-medium text-(--text) ring-1 ring-(--border) transition-colors hover:bg-(--bg-second) disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Limpar filtros
-            </button>
-          </div>
-        </div>
+        </TableToolbar>
 
         <div className="overflow-x-auto">
           <table className="w-full min-w-[900px] border-separate border-spacing-y-2 text-left text-sm">
             <thead className="text-(--muted)">
               <tr>
-                {["ID", "Associado", "Mês Referente", "Data de Retirada", "Descrição", "Ações"].map(
-                  (heading) => (
+                {[
+                  ["id", "ID"],
+                  ["nomeAssociado", "Associado"],
+                  ["mesReferente", "Mês Referente"],
+                  ["dataRetirada", "Data de Retirada"],
+                  ["descricao", "Descrição"],
+                ].map(
+                  ([key, heading]) => {
+                    const sorted = table.sortConfig?.key === key;
+                    return (
                     <th
-                      key={heading}
+                      key={key}
                       scope="col"
+                      aria-sort={sorted ? (table.sortConfig?.direction === "desc" ? "descending" : "ascending") : "none"}
                       className="px-4 pb-3 font-medium"
                     >
-                      {heading}
+                      <button
+                        type="button"
+                        onClick={() => table.sortBy(key)}
+                        className="inline-flex items-center gap-1"
+                      >
+                        {heading}
+                        {sorted ? (
+                          table.sortConfig?.direction === "desc" ? (
+                            <ArrowDown size={14} aria-hidden="true" />
+                          ) : (
+                            <ArrowUp size={14} aria-hidden="true" />
+                          )
+                        ) : (
+                          <ArrowUpDown size={14} aria-hidden="true" />
+                        )}
+                      </button>
                     </th>
-                  ),
+                    );
+                  },
                 )}
+                <th scope="col" className="px-4 pb-3 font-medium">Ações</th>
               </tr>
             </thead>
             <tbody>
               {isLoading
-                ? Array.from({ length: 4 }, (_, index) => (
-                    <tr key={`skeleton-${index}`}>
-                      {Array.from({ length: 6 }, (_, cellIndex) => (
-                        <td key={cellIndex} className="px-4 py-4">
-                          <span className="block h-5 animate-pulse rounded bg-(--bg-second)" />
-                        </td>
-                      ))}
-                    </tr>
-                  ))
-                : fichas.map((ficha) => (
+                ? <TableSkeleton columns={6} />
+                : table.paginatedData.map((ficha) => (
                     <tr
                       key={ficha.id}
                       className="bg-white text-(--text) transition-colors hover:bg-(--bg-second-2)"
@@ -350,7 +440,7 @@ export function FichasAssoc() {
                           title="Excluir ficha"
                           aria-label={`Excluir ficha ${ficha.id}`}
                           disabled={deletingId === ficha.id}
-                          onClick={() => void removerFicha(ficha)}
+                          onClick={() => confirmarExclusao(ficha)}
                           className="flex h-9 w-9 items-center justify-center rounded-full text-(--text) ring-1 ring-(--border) transition-colors hover:bg-(--bg-second) disabled:cursor-wait disabled:opacity-50"
                         >
                           <Trash2 size={16} />
@@ -358,18 +448,34 @@ export function FichasAssoc() {
                       </td>
                     </tr>
                   ))}
-              {!isLoading && fichas.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={6}
-                    className="rounded-xl bg-(--bg) px-4 py-12 text-center text-(--muted)"
-                  >
-                    Nenhuma ficha encontrada para os filtros selecionados
-                  </td>
-                </tr>
+              {!isLoading && table.totalCount === 0 && (
+                <TableEmptyState
+                  colSpan={6}
+                  title="Nenhuma ficha encontrada"
+                  subtitle="Ajuste os filtros selecionados ou registre uma nova ficha."
+                  onClear={table.searchTerm || modo !== "geral" ? limparFiltros : undefined}
+                  onCreate={() =>
+                    formSectionRef.current?.scrollIntoView({
+                      behavior: "smooth",
+                      block: "start",
+                    })
+                  }
+                  createLabel="Registrar ficha"
+                />
               )}
             </tbody>
           </table>
+        </div>
+        <div className="table-print-hide">
+          <TablePagination
+            currentPage={table.currentPage}
+            totalPages={table.totalPages}
+            pageSize={table.pageSize}
+            totalCount={table.totalCount}
+            onPageSizeChange={table.setPageSize}
+            onPrevious={table.previousPage}
+            onNext={table.nextPage}
+          />
         </div>
       </section>
     </main>

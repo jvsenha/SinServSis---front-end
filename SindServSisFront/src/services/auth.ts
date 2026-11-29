@@ -54,6 +54,51 @@ export async function login(email: string, senha: string): Promise<void> {
   localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
 }
 
+export async function logout(): Promise<void> {
+  const token = localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+
+  try {
+    if (!token) return;
+
+    const response = await apiFetch(
+      "/auth/logout",
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      },
+      false,
+    );
+    const responseText = await response.text();
+    let result: unknown = responseText;
+
+    if (responseText) {
+      try {
+        result = JSON.parse(responseText) as unknown;
+      } catch {
+        result = responseText;
+      }
+    } else {
+      result = null;
+    }
+
+    if (
+      !response.ok ||
+      (isRecord(result) && result.success === false)
+    ) {
+      throw new Error(
+        getApiErrorMessage(
+          result,
+          response.status,
+          "O servidor não confirmou a revogação da sessão.",
+        ),
+      );
+    }
+  } finally {
+    localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+  }
+}
+
 export async function registerAssoc(cadastro: unknown): Promise<void> {
   const response = await apiFetch(
     "/auth/register/assoc",

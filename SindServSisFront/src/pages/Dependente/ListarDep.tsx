@@ -1,18 +1,20 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Eye, Pencil, Power, X } from "lucide-react";
 import {
-  ArrowDown,
-  ArrowUp,
-  Download,
-  Edit,
-  MoreHorizontal,
-  Plus,
-  RefreshCw,
-  Search,
-  X,
-} from "lucide-react";
-import { listarDependentes } from "../../services/dependentes";
+  getParentescoLabel,
+  listarDependentes,
+  PARENTESCOS,
+} from "../../services/dependentes";
 import type { Dependente } from "../../services/dependentes";
 import { toast } from "react-toastify";
+import { useTableManager } from "../../hooks/useTableManager";
+import { exportCsv } from "../../utils/exportData";
+import { TableHeader } from "../../components/Table/TableHeader";
+import { TableToolbar } from "../../components/Table/TableToolbar";
+import { tableFilterClass } from "../../components/Table/tableStyles";
+import { TablePagination } from "../../components/Table/TablePagination";
+import { TableEmptyState, TableSkeleton } from "../../components/Table/TableStates";
+import { StatusBadge } from "../../components/Table/StatusBadge";
 
 type ListarDepProps = {
   onRequestCreate?: () => void;
@@ -27,8 +29,6 @@ const columns = [
   { key: "status", label: "Status" },
 ] as const;
 
-type SortColumn = (typeof columns)[number]["key"];
-
 const controlClass =
   "inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-(--bg) px-4 py-2 text-sm font-medium text-(--text) shadow-sm ring-1 ring-(--border) hover:bg-(--bg-second)";
 const iconButtonClass =
@@ -40,7 +40,7 @@ const demoDependentes: Dependente[] = [
     associadoId: null,
     nome: "Lucas Silva",
     nomeAssociado: "Maria Oliveira (demonstração)",
-    parentesco: "Filho",
+    parentesco: "FILHO",
     data: "21/05/2010",
     status: null,
   },
@@ -49,7 +49,7 @@ const demoDependentes: Dependente[] = [
     associadoId: null,
     nome: "Ana Silva",
     nomeAssociado: "Maria Oliveira (demonstração)",
-    parentesco: "Filha",
+    parentesco: "FILHO",
     data: "10/10/2012",
     status: null,
   },
@@ -66,24 +66,64 @@ function getStatusLabel(status: boolean | null) {
   return "Não informado";
 }
 
-function csvEscape(value: string) {
-  return `"${value.replace(/"/g, '""')}"`;
-}
-
 export function ListarDep({ onRequestCreate, onEdit }: ListarDepProps) {
   const [dependentes, setDependentes] = useState<Dependente[]>([]);
-  const [searchTerm, setSearchTerm] = useState("");
-  const deferredSearchTerm = useDeferredValue(searchTerm);
   const [statusFilter, setStatusFilter] = useState("todos");
-  const [sortConfig, setSortConfig] = useState<{
-    column: SortColumn;
-    descending: boolean;
-  }>({ column: "nome", descending: false });
+  const [parentescoFilter, setParentescoFilter] = useState("");
   const [details, setDetails] = useState<Dependente | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const atualizarLista = async () => {
+  const dependentesPorFiltro = useMemo(
+    () =>
+      dependentes.filter(
+        (dependente) =>
+          (statusFilter === "todos" ||
+            (statusFilter === "ativos" && dependente.status === true) ||
+            (statusFilter === "inativos" && dependente.status === false)) &&
+          (!parentescoFilter || dependente.parentesco === parentescoFilter),
+      ),
+    [dependentes, parentescoFilter, statusFilter],
+  );
+  const searchableText = useCallback(
+    (dependente: Dependente) =>
+      `${dependente.nome} ${dependente.nomeAssociado} ${dependente.associadoId ?? ""}`,
+    [],
+  );
+  const sortValue = useCallback(
+    (dependente: Dependente, key: string) =>
+      key === "status"
+        ? getStatusLabel(dependente.status)
+        : dependente[key as keyof Dependente],
+    [],
+  );
+  const table = useTableManager(dependentesPorFiltro, {
+    searchableText,
+    sortValue,
+    initialSort: { key: "nome", direction: "asc" },
+    filtersKey: `${statusFilter}:${parentescoFilter}`,
+  });
+  const limparFiltros = () => {
+    table.setSearchTerm("");
+    setStatusFilter("todos");
+    setParentescoFilter("");
+  };
+  const exportarCsv = () =>
+    exportCsv(
+      "dependentes.csv",
+      columns.map((column) => column.label),
+      table.filteredData.map((dependente) => [
+        dependente.nome,
+        dependente.nomeAssociado || "Não informado",
+        dependente.parentesco,
+        formatDate(dependente.data),
+        getStatusLabel(dependente.status),
+      ]),
+    );
+
+  const atualizarLista = useCallback(async () => {
     setIsLoading(true);
+    setIsRefreshing(true);
     try {
       setDependentes(await listarDependentes());
     } catch (error) {
@@ -95,126 +135,74 @@ export function ListarDep({ onRequestCreate, onEdit }: ListarDepProps) {
       );
     } finally {
       setIsLoading(false);
+      setIsRefreshing(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     void atualizarLista();
-  }, []);
-
-  const dependentesFiltrados = useMemo(() => {
-    const termo = deferredSearchTerm.trim().toLocaleLowerCase("pt-BR");
-    return dependentes
-      .filter((dependente) => {
-        const statusCorresponde =
-          statusFilter === "todos" ||
-          (statusFilter === "ativos" && dependente.status === true) ||
-          (statusFilter === "inativos" && dependente.status === false);
-        const texto =
-          `${dependente.nome} ${dependente.nomeAssociado} ${dependente.parentesco} ${dependente.associadoId ?? ""}`.toLocaleLowerCase("pt-BR");
-        return statusCorresponde && (!termo || texto.includes(termo));
-      })
-      .sort((first, second) =>
-        String(first[sortConfig.column] ?? "").localeCompare(
-          String(second[sortConfig.column] ?? ""),
-          "pt-BR",
-          { numeric: true, sensitivity: "base" },
-        ) * (sortConfig.descending ? -1 : 1),
-      );
-  }, [dependentes, deferredSearchTerm, sortConfig, statusFilter]);
-
-  const ordenarPor = (column: SortColumn) => {
-    setSortConfig((current) => ({
-      column,
-      descending: current.column === column ? !current.descending : false,
-    }));
-  };
-
-  const exportarCsv = () => {
-    const headers = columns.map((column) => column.label);
-    const rows = dependentesFiltrados.map((dependente) => [
-      dependente.nome,
-      dependente.nomeAssociado || "Não informado",
-      dependente.parentesco,
-      formatDate(dependente.data),
-      getStatusLabel(dependente.status),
-    ]);
-    const csv = [headers, ...rows]
-      .map((row) => row.map(csvEscape).join(";"))
-      .join("\r\n");
-    const url = URL.createObjectURL(
-      new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }),
-    );
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "dependentes.csv";
-    link.click();
-    URL.revokeObjectURL(url);
-  };
+  }, [atualizarLista]);
 
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-6 font-sans">
-      <div className="rounded-[2rem] border border-(--border) bg-white p-6 shadow-sm">
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-(--text)">Dependentes</h1>
-            <p className="mt-1 text-sm text-(--muted)">
-              Consulte e gerencie os dependentes dos associados.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className={controlClass}>
-              <span className="sr-only">Filtrar por status</span>
-              <select
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-                className="cursor-pointer bg-transparent outline-none"
-              >
-                <option value="todos">Todos os status</option>
-                <option value="ativos">Ativos</option>
-                <option value="inativos">Inativos</option>
-              </select>
-            </label>
-            <label className="relative flex items-center">
-              <Search size={16} className="absolute left-3 text-(--muted)" aria-hidden="true" />
-              <input
-                type="search"
-                placeholder="Pesquisar..."
-                aria-label="Pesquisar dependentes"
-                className="w-56 rounded-full bg-(--bg) py-2 pl-9 pr-4 text-sm text-(--text) outline-none ring-1 ring-(--border) focus:ring-2 focus:ring-(--surface)"
-                value={searchTerm}
-                onChange={(event) => setSearchTerm(event.target.value)}
-              />
-            </label>
-            <button
-              type="button"
-              className={iconButtonClass}
-              title="Cadastrar dependente"
-              aria-label="Cadastrar dependente"
-              onClick={onRequestCreate}
-            >
-              <Plus size={18} />
-            </button>
-            <button type="button" className={controlClass} onClick={exportarCsv}>
-              <Download size={16} />
-              Exportar CSV
-            </button>
-            <button
-              type="button"
-              className={iconButtonClass}
-              title="Atualizar lista"
-              aria-label="Atualizar lista"
-              onClick={() => void atualizarLista()}
-            >
-              <RefreshCw size={16} />
-            </button>
-          </div>
-        </header>
-
-        <p className="mb-3 text-xs text-(--muted)">
+      <div className="table-print-root rounded-[2rem] border border-(--border) bg-white p-6 shadow-sm">
+        <TableHeader
+          title="Dependentes"
+          description="Consulte e gerencie os dependentes dos associados."
+          isRefreshing={isRefreshing}
+          onRefresh={() => void atualizarLista()}
+          onExport={exportarCsv}
+          onCreate={onRequestCreate}
+          createLabel="Novo dependente"
+        />
+        <p className="table-print-hide mb-3 text-xs text-(--muted)">
           A alteração de status e a exclusão ainda não estão disponíveis: as
           respectivas rotas não foram informadas pelo backend.
         </p>
+
+        <TableToolbar
+          searchTerm={table.searchTerm}
+          onSearchChange={table.setSearchTerm}
+          searchLabel="Pesquisar dependentes por nome ou associado"
+          placeholder="Nome do dependente ou associado..."
+          hasActiveFilters={
+            Boolean(table.searchTerm) ||
+            statusFilter !== "todos" ||
+            Boolean(parentescoFilter)
+          }
+          onClearFilters={limparFiltros}
+          visibleCount={table.paginatedData.length}
+          totalCount={table.totalCount}
+          totalLabel="dependentes"
+        >
+          <label>
+            <span className="sr-only">Filtrar por parentesco</span>
+            <select
+              value={parentescoFilter}
+              onChange={(event) => setParentescoFilter(event.target.value)}
+              className={tableFilterClass}
+            >
+              <option value="">Todos os parentescos</option>
+              {PARENTESCOS.map((parentesco) => (
+                <option key={parentesco.value} value={parentesco.value}>
+                  {parentesco.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="sr-only">Filtrar por status</span>
+            <select
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value)}
+              className={tableFilterClass}
+            >
+              <option value="todos">Todos os status</option>
+              <option value="ativos">Ativos</option>
+              <option value="inativos">Inativos</option>
+            </select>
+          </label>
+        </TableToolbar>
 
         <div className="overflow-x-auto">
           <table className="w-full min-w-[850px] border-separate border-spacing-y-2 text-left text-sm">
@@ -222,73 +210,78 @@ export function ListarDep({ onRequestCreate, onEdit }: ListarDepProps) {
               <tr>
                 <th className="px-4 pb-3 font-medium">#</th>
                 {columns.map((column) => {
-                  const sorted = sortConfig.column === column.key;
+                  const sorted = table.sortConfig?.key === column.key;
                   return (
                     <th
                       key={column.key}
                       className="px-4 pb-3 font-medium"
-                      aria-sort={sorted ? (sortConfig.descending ? "descending" : "ascending") : "none"}
+                      aria-sort={sorted ? (table.sortConfig?.direction === "desc" ? "descending" : "ascending") : "none"}
                     >
-                      <button type="button" onClick={() => ordenarPor(column.key)} className="inline-flex items-center gap-1">
+                      <button type="button" onClick={() => table.sortBy(column.key)} className="inline-flex items-center gap-1">
                         {column.label}
-                        {sorted && (sortConfig.descending ? <ArrowDown size={14} /> : <ArrowUp size={14} />)}
+                        {sorted ? (table.sortConfig?.direction === "desc" ? <ArrowDown size={14} /> : <ArrowUp size={14} />) : <ArrowUpDown size={14} />}
                       </button>
                     </th>
                   );
                 })}
-                <th className="px-4 pb-3 text-center font-medium">Ações</th>
+                <th className="px-4 pb-3 text-right font-medium">Ações</th>
               </tr>
             </thead>
             <tbody>
-              {dependentesFiltrados.map((dependente) => (
+              {isLoading ? (
+                <TableSkeleton columns={columns.length + 2} />
+              ) : table.paginatedData.map((dependente) => (
                 <tr key={dependente.id} className="bg-(--bg) hover:bg-(--bg-second)">
                   <td className="rounded-l-xl px-4 py-4 font-medium text-(--muted)">{dependente.id}</td>
                   <td className="px-4 py-4 font-semibold text-(--text)">{dependente.nome}</td>
                   <td className="px-4 py-4 text-(--text)">{dependente.nomeAssociado || "Não informado"}</td>
-                  <td className="px-4 py-4 text-(--text)">{dependente.parentesco || "N/A"}</td>
+                  <td className="px-4 py-4 text-(--text)">{getParentescoLabel(dependente.parentesco) || "N/A"}</td>
                   <td className="px-4 py-4 text-(--text)">{formatDate(dependente.data)}</td>
                   <td className="px-4 py-4">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-(--bg-second-2) px-3 py-1 text-xs font-medium text-(--text)">
-                      <span className={`h-1.5 w-1.5 rounded-full ${dependente.status === true ? "bg-green-600" : dependente.status === false ? "bg-red-500" : "bg-(--muted)"}`} />
-                      {getStatusLabel(dependente.status)}
-                    </span>
+                    <StatusBadge active={dependente.status} />
                   </td>
-                  <td className="rounded-r-xl px-4 py-4 text-center">
-                    <div className="flex items-center justify-center gap-2">
-                      <button type="button" title="Alterar dependente" aria-label={`Alterar ${dependente.nome}`} className={iconButtonClass} onClick={() => onEdit?.(dependente)}>
-                        <Edit size={14} />
+                  <td className="rounded-r-xl px-4 py-4 text-right">
+                    <div className="flex items-center justify-end gap-2">
+                      <button type="button" title="Editar dependente" aria-label={`Editar ${dependente.nome}`} className={iconButtonClass} onClick={() => onEdit?.(dependente)}>
+                        <Pencil size={14} />
                       </button>
-                      <button type="button" title="Rota de status ainda não disponível" aria-label={`Alteração de status indisponível para ${dependente.nome}`} className={iconButtonClass} disabled>
-                        <RefreshCw size={14} />
+                      <button type="button" title="Alteração de status indisponível" aria-label={`Alteração de status indisponível para ${dependente.nome}`} className={iconButtonClass} disabled>
+                        <Power size={14} />
                       </button>
                       <button type="button" title="Ver detalhes" aria-label={`Ver detalhes de ${dependente.nome}`} className={iconButtonClass} onClick={() => setDetails(dependente)}>
-                        <MoreHorizontal size={16} />
+                        <Eye size={16} />
                       </button>
                     </div>
                   </td>
                 </tr>
               ))}
-              {!isLoading && dependentesFiltrados.length === 0 && (
-                <tr>
-                  <td colSpan={columns.length + 2} className="rounded-xl bg-(--bg) px-4 py-10 text-center text-(--muted)">
-                    Nenhum dependente encontrado com esses filtros.
-                  </td>
-                </tr>
-              )}
-              {isLoading && (
-                <tr>
-                  <td colSpan={columns.length + 2} className="rounded-xl bg-(--bg) px-4 py-10 text-center text-(--muted)">
-                    Carregando dependentes...
-                  </td>
-                </tr>
+              {!isLoading && table.totalCount === 0 && (
+                <TableEmptyState
+                  colSpan={columns.length + 2}
+                  title="Nenhum dependente encontrado"
+                  onClear={table.searchTerm || statusFilter !== "todos" || parentescoFilter ? limparFiltros : undefined}
+                  onCreate={onRequestCreate}
+                  createLabel="Novo dependente"
+                />
               )}
             </tbody>
           </table>
         </div>
+        <div className="table-print-hide">
+          <TablePagination
+            currentPage={table.currentPage}
+            totalPages={table.totalPages}
+            pageSize={table.pageSize}
+            totalCount={table.totalCount}
+            onPageSizeChange={table.setPageSize}
+            onPrevious={table.previousPage}
+            onNext={table.nextPage}
+          />
+        </div>
       </div>
 
       {details && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="table-print-hide fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <section role="dialog" aria-modal="true" aria-labelledby="dependente-details-title" className="w-full max-w-md rounded-2xl border border-(--border) bg-white p-6 shadow-xl">
             <div className="mb-5 flex items-center justify-between">
               <h2 id="dependente-details-title" className="text-xl font-bold text-(--text)">Detalhes do dependente</h2>
@@ -302,7 +295,7 @@ export function ListarDep({ onRequestCreate, onEdit }: ListarDepProps) {
                 ["Nome", details.nome],
                 ["Associado", details.nomeAssociado || "Não informado"],
                 ["ID do associado", details.associadoId ?? "Não informado"],
-                ["Parentesco", details.parentesco || "Não informado"],
+                ["Parentesco", getParentescoLabel(details.parentesco) || "Não informado"],
                 ["Data de nascimento", formatDate(details.data)],
                 ["Status", getStatusLabel(details.status)],
               ].map(([label, value]) => (

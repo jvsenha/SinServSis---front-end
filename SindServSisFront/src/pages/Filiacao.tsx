@@ -6,6 +6,7 @@ import { useState } from "react";
 import { ButtonCustom } from "../components/Button";
 import { registerAssoc } from "../services/auth";
 import { toast } from "react-toastify";
+import { PARENTESCOS } from "../services/dependentes";
 
 // --- Funções de Máscara ---
 const maskDate = (value: string) => {
@@ -249,8 +250,11 @@ export function Filiacao() {
                         <InputForm type="text" placeholder="Nome do dependente" value={dependente.nome} onChange={(v) => setDependentes(atuais => atuais.map((item, i) => i === indice ? { ...item, nome: v } : item))} />
                         <select className={selectClass} value={dependente.parentesco} onChange={(e) => setDependentes(atuais => atuais.map((item, i) => i === indice ? { ...item, parentesco: e.target.value } : item))}>
                           <option value="" disabled>Parentesco</option>
-                          <option value="Filho">Filho(a)</option>
-                          <option value="Cônjuge">Cônjuge</option>
+                          {PARENTESCOS.map((parentesco) => (
+                            <option key={parentesco.value} value={parentesco.value}>
+                              {parentesco.label}
+                            </option>
+                          ))}
                         </select>
                         <InputForm type="text" placeholder="Data nasc. (DD/MM/AAAA)" value={dependente.dataNasc} onChange={(v) => setDependentes(atuais => atuais.map((item, i) => i === indice ? { ...item, dataNasc: maskDate(v) } : item))} />
                       </div>
