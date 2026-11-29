@@ -4,12 +4,12 @@ import { ButtonCustom } from "../components/Button";
 import { useNavigate } from "react-router-dom";
 import { login } from "../services/auth";
 import { AUTH_TOKEN_STORAGE_KEY } from "../services/api";
+import { toast } from "react-toastify";
 
 export default function Login() {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -20,14 +20,13 @@ export default function Login() {
 
   const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setError("");
     setIsSubmitting(true);
 
     try {
       await login(email, password);
       navigate("/dashboard", { replace: true });
     } catch (err) {
-      setError(
+      toast.error(
         err instanceof Error
           ? err.message
           : "Não foi possível realizar o login. Tente novamente.",
@@ -74,12 +73,6 @@ export default function Login() {
               value={password}
               onChange={(value: string) => setPassword(value)}
             />
-
-            {error && (
-              <p className="text-sm text-red-600" role="alert">
-                {error}
-              </p>
-            )}
 
             <ButtonCustom
               type="submit"

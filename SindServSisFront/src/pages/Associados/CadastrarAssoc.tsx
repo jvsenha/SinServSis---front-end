@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import InputForm from "../../components/InputForm";
 import { ButtonCustom } from "../../components/Button";
 import type { Associado } from "./associadosData";
@@ -42,6 +42,16 @@ const formatDateForDisplay = (value: string) => {
 
 const digitsOnly = (value: string) => value.replace(/\D/g, "");
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const maskCep = (value: string) => {
+  const digits = digitsOnly(value).slice(0, 8);
+  return digits.length > 5
+    ? `${digits.slice(0, 5)}-${digits.slice(5)}`
+    : digits;
+};
+
 const maskCpf = (value: string) =>
   digitsOnly(value)
     .slice(0, 11)
@@ -70,12 +80,12 @@ const formatDependentesForForm = (
 
 function getSubmitErrorMessage(error: unknown, action: "cadastrar" | "alterar") {
   const detail = error instanceof Error ? error.message.trim() : "";
-  const cleanedDetail = detail
-    .replace(
-      /^(?:erro|error|http)\s*(?:ao\s+\w+\s*)?(?:status\s*)?[:#]?\s*\d{3}\s*[-:,.]?\s*/i,
-      "",
-    )
-    .trim();
+  const validationMessages = [
+    ...detail.matchAll(/interpolatedMessage='([^']+)'/g),
+  ].map((match) => match[1].trim());
+  const cleanedDetail =
+    [...new Set(validationMessages)].join(". ") ||
+    detail.replace(/^Erro ao (?:cadastrar|alterar)\s*:\s*/i, "").trim();
   const isTechnicalError =
     !cleanedDetail ||
     /(?:\bstatus\s*[:#]?\s*\d{3}\b|\b(?:400|401|403|404|409|422|429|500|501|502|503|504)\b|internal server error|bad gateway|service unavailable|gateway timeout|failed to fetch|networkerror|load failed|<!doctype html|<html)/i.test(
@@ -86,7 +96,7 @@ function getSubmitErrorMessage(error: unknown, action: "cadastrar" | "alterar") 
   if (isTechnicalError) {
     return `Erro ao ${action}. Verifique os campos do formulário e tente novamente.`;
   }
-  return `Erro ao ${action}: ${cleanedDetail}`;
+  return cleanedDetail;
 }
 
 const maskPhone = (value: string) =>
@@ -157,7 +167,9 @@ export function CadastrarAssoc({
   );
   const [isLoading, setIsLoading] = useState(Boolean(associadoInicial));
   const [isSaving, setIsSaving] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
+  const [isLookingUpCep, setIsLookingUpCep] = useState(false);
+  const cepLookupController = useRef<AbortController | null>(null);
+  const lastQueriedCep = useRef("");
   const associadoId = associadoInicial?.id;
 
   useEffect(() => {
@@ -165,7 +177,6 @@ export function CadastrarAssoc({
 
     let isActive = true;
     setIsLoading(true);
-    setErrorMessage("");
 
     buscarAssociado(associadoId)
       .then((associadoCompleto) => {
@@ -183,7 +194,7 @@ export function CadastrarAssoc({
       })
       .catch((error: unknown) => {
         if (!isActive) return;
-        setErrorMessage(
+        toast.error(
           error instanceof Error
             ? error.message
             : "Não foi possível carregar os dados do associado.",
@@ -198,6 +209,85 @@ export function CadastrarAssoc({
     };
   }, [associadoId]);
 
+  useEffect(
+    () => () => {
+      cepLookupController.current?.abort();
+    },
+    [],
+  );
+
+  const pesquisarCep = async (cep: string) => {
+    const cepDigits = digitsOnly(cep);
+    if (cepDigits.length !== 8 || cepDigits === lastQueriedCep.current) return;
+
+    cepLookupController.current?.abort();
+    const controller = new AbortController();
+    cepLookupController.current = controller;
+    lastQueriedCep.current = cepDigits;
+    setIsLookingUpCep(true);
+
+    try {
+      const response = await fetch(
+        `https://viacep.com.br/ws/${cepDigits}/json/`,
+        { signal: controller.signal },
+      );
+      if (!response.ok) {
+        throw new Error("Não foi possível consultar o CEP agora.");
+      }
+
+      const result: unknown = await response.json();
+      if (
+        !isRecord(result) ||
+        !("logradouro" in result) ||
+        !("bairro" in result) ||
+        !("localidade" in result) ||
+        !("uf" in result)
+      ) {
+        throw new Error("A consulta do CEP retornou uma resposta inválida.");
+      }
+      if (result.erro === true) {
+        toast.error("CEP não encontrado. Confira o número informado.");
+        return;
+      }
+
+      setAssociado((current) => {
+        if (digitsOnly(current.cep) !== cepDigits) return current;
+        return {
+          ...current,
+          rua:
+            typeof result.logradouro === "string" && result.logradouro
+              ? result.logradouro
+              : current.rua,
+          bairro:
+            typeof result.bairro === "string" && result.bairro
+              ? result.bairro
+              : current.bairro,
+          cidade:
+            typeof result.localidade === "string" && result.localidade
+              ? result.localidade
+              : current.cidade,
+          estado:
+            typeof result.uf === "string" && result.uf
+              ? maskUF(result.uf)
+              : current.estado,
+        };
+      });
+      toast.success("Endereço preenchido pelo CEP.");
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      lastQueriedCep.current = "";
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível consultar o CEP.",
+      );
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsLookingUpCep(false);
+      }
+    }
+  };
+
   const atualizarAssociado = (campo: keyof typeof associado, valor: string) => {
     let valorFormatado = valor;
     if (campo === "cpf") valorFormatado = maskCpf(valor);
@@ -205,12 +295,21 @@ export function CadastrarAssoc({
     if (campo === "dataNasc") valorFormatado = maskDate(valor);
     if (campo === "telefone") valorFormatado = maskPhone(valor);
     if (campo === "estado") valorFormatado = maskUF(valor);
+    if (campo === "cep") {
+      valorFormatado = maskCep(valor);
+      if (digitsOnly(valorFormatado).length < 8) {
+        lastQueriedCep.current = "";
+        cepLookupController.current?.abort();
+        setIsLookingUpCep(false);
+      } else {
+        void pesquisarCep(valorFormatado);
+      }
+    }
     setAssociado((atual) => ({ ...atual, [campo]: valorFormatado }));
   };
 
   const enviarCadastro = async (evento: React.FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
-    setErrorMessage("");
     const acao = associadoInicial ? "alterar" : "cadastrar";
     const dependentesValidos =
       !associadoInicial && temPlano && temDependentes
@@ -244,6 +343,14 @@ export function CadastrarAssoc({
       );
       return;
     }
+    if (
+      !associadoInicial &&
+      temPlano &&
+      (!Number.isInteger(Number(planoId)) || Number(planoId) <= 0)
+    ) {
+      toast.error("Selecione um plano válido para o associado.");
+      return;
+    }
 
     const dependentesPayload = dependentesValidos.map((dependente) => ({
       ...dependente,
@@ -255,19 +362,51 @@ export function CadastrarAssoc({
       rg: unmaskRg(associado.rg),
       dataNasc: formatDateForDisplay(associado.dataNasc),
     };
+    const dataInicio = new Date().toLocaleDateString("pt-BR");
+    const {
+      rua,
+      numero,
+      bairro,
+      cidade,
+      estado,
+      cep,
+      ...dadosSemEndereco
+    } = dadosAssociado;
     const cadastro = {
+      ...(temPlano ? { planoId: Number(planoId) } : {}),
       associado: {
-        ...(() => {
-          const { rua, numero, bairro, cidade, estado, cep, ...dados } =
-            dadosAssociado;
-          return {
-            ...dados,
-            endereco: { rua, numero, bairro, cidade, estado, cep },
-          };
-        })(),
+        ...dadosSemEndereco,
+        conjugue: null,
+        endereco: {
+          rua,
+          numero,
+          complemento: null,
+          bairro,
+          cidade,
+          estado,
+          cep,
+        },
         dependentes: dependentesPayload,
         plano: temPlano,
       },
+      beneficiariosComDependentes: temPlano
+        ? [
+            {
+              beneficiario: {
+                dataInicio,
+                titular: true,
+                planoId: Number(planoId),
+              },
+            },
+            ...dependentesPayload.map(() => ({
+              beneficiario: {
+                dataInicio,
+                titular: false,
+                planoId: Number(planoId),
+              },
+            })),
+          ]
+        : [],
     };
 
     if (associadoInicial) {
@@ -327,25 +466,6 @@ export function CadastrarAssoc({
     );
   }
 
-  if (associadoInicial && errorMessage) {
-    return (
-      <main className="mx-auto w-full max-w-5xl py-2 font-sans">
-        <p className="mb-4 text-red-700" role="alert">
-          {errorMessage}
-        </p>
-        {onCancel && (
-          <button
-            type="button"
-            onClick={onCancel}
-            className="text-sm font-medium text-(--muted) underline"
-          >
-            Voltar para a lista
-          </button>
-        )}
-      </main>
-    );
-  }
-
   return (
     <main className="mx-auto w-full max-w-5xl py-2 font-sans">
       <header className="mb-8">
@@ -364,11 +484,6 @@ export function CadastrarAssoc({
       </header>
 
       <form onSubmit={enviarCadastro} className="flex flex-col gap-8">
-        {errorMessage && (
-          <p className="text-red-700" role="alert">
-            {errorMessage}
-          </p>
-        )}
         <section className="rounded-xl border-[1.5px] border-black bg-white p-6 shadow-[4px_4px_0_rgba(0,0,0,0.1)] md:p-8">
           <h2 className="mb-6 border-b-2 border-gray-100 pb-2 text-2xl font-bold">
             Dados Pessoais
@@ -570,12 +685,19 @@ export function CadastrarAssoc({
               value={associado.estado}
               onChange={(value) => atualizarAssociado("estado", value)}
             />
-            <InputForm
-              type="text"
-              placeholder="CEP"
-              value={associado.cep}
-              onChange={(value) => atualizarAssociado("cep", value)}
-            />
+            <div>
+              <InputForm
+                type="text"
+                placeholder="CEP"
+                value={associado.cep}
+                onChange={(value) => atualizarAssociado("cep", value)}
+              />
+              {isLookingUpCep && (
+                <p className="mt-2 min-h-4 text-xs text-gray-600" role="status">
+                  Pesquisando CEP...
+                </p>
+              )}
+            </div>
           </div>
         </section>
 

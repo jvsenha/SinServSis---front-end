@@ -5,6 +5,7 @@ import { AUTH_TOKEN_STORAGE_KEY } from "../services/api";
 import { useState } from "react";
 import { ButtonCustom } from "../components/Button";
 import { registerAssoc } from "../services/auth";
+import { toast } from "react-toastify";
 
 // --- Funções de Máscara ---
 const maskDate = (value: string) => {
@@ -44,8 +45,6 @@ export function Filiacao() {
   const [planoId, setPlanoId] = useState("1");
   const [temDependentes, setTemDependentes] = useState(false);
   const [dependentes, setDependentes] = useState([{ nome: "", parentesco: "", dataNasc: "" }]);
-  const [erro, setErro] = useState("");
-  const [sucesso, setSucesso] = useState("");
   const [enviando, setEnviando] = useState(false);
 
   const atualizarAssociado = (campo: keyof typeof associado, valor: string) => {
@@ -59,8 +58,6 @@ export function Filiacao() {
 
   const enviarFiliacao = async (evento: React.FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
-    setErro("");
-    setSucesso("");
     setEnviando(true);
 
     const dependentesValidos = temPlano && temDependentes
@@ -96,9 +93,9 @@ export function Filiacao() {
 
     try {
       await registerAssoc(cadastro);
-      setSucesso("Solicitação de filiação enviada com sucesso.");
+      toast.success("Solicitação de filiação enviada com sucesso.");
     } catch (err) {
-      setErro(
+      toast.error(
         err instanceof Error
           ? err.message
           : "Não foi possível enviar a solicitação. Tente novamente.",
@@ -274,9 +271,6 @@ export function Filiacao() {
               {enviando ? "Enviando..." : "Enviar Solicitação"}
             </ButtonCustom>
           </div>
-          {erro && <p className="text-sm text-red-600" role="alert">{erro}</p>}
-          {sucesso && <p className="text-sm text-green-700" role="status">{sucesso}</p>}
-
         </form>
       </main>
     </div>

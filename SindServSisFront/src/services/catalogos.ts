@@ -1,6 +1,6 @@
 import type { Operadora } from "../pages/Planos/ListarOperadoras";
 import type { Plano } from "../pages/Planos/ListaPlano";
-import { apiFetch } from "./api";
+import { apiFetch, getApiErrorMessage } from "./api";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -77,12 +77,43 @@ function normalizePlano(value: unknown): Plano {
   }
   const operadora = isRecord(value.operadora) ? value.operadora : null;
   const operadoraId =
-    value.operadoraId ?? operadora?.id ?? value.idOperadora;
+    value.operadoraId ?? value.operadoraid ?? operadora?.id ?? value.idOperadora;
   const faixas = Array.isArray(value.faixasEtarias)
     ? value.faixasEtarias
     : Array.isArray(value.faixas)
       ? value.faixas
       : [];
+  const faixasEtarias = faixas.flatMap((faixa) => {
+    if (!isRecord(faixa)) {
+      throw new Error("A API retornou uma faixa etária em formato inválido.");
+    }
+
+    const rawIdadeMinima = faixa.idadeMinima ?? faixa.idadeMin;
+    const rawIdadeMaxima = faixa.idadeMaxima ?? faixa.idadeMax;
+    const rawPreco =
+      faixa.preco ?? faixa.valorMensalidade ?? faixa.valor;
+    const idadeMinima =
+      rawIdadeMinima === null || rawIdadeMinima === undefined
+        ? null
+        : Number(rawIdadeMinima);
+    const idadeMaxima =
+      rawIdadeMaxima === null || rawIdadeMaxima === undefined || rawIdadeMaxima === ""
+        ? null
+        : Number(rawIdadeMaxima);
+    const preco =
+      rawPreco === null || rawPreco === undefined || rawPreco === ""
+        ? null
+        : Number(rawPreco);
+
+    if (
+      (idadeMinima !== null && !Number.isFinite(idadeMinima)) ||
+      (idadeMaxima !== null && !Number.isFinite(idadeMaxima)) ||
+      (preco !== null && !Number.isFinite(preco))
+    ) {
+      throw new Error("A resposta da API contém uma faixa etária inválida.");
+    }
+    return [{ idadeMinima, idadeMaxima, preco }];
+  });
 
   return {
     id,
@@ -91,7 +122,9 @@ function normalizePlano(value: unknown): Plano {
       : {}),
     operadoraNome:
       readText(value, "operadoraNome") ||
-      (operadora ? readText(operadora, "nome", "name") : "") ||
+      (operadora
+        ? readText(operadora, "nome", "name")
+        : readText(value, "operadora", "nomeOperadora")) ||
       readText(value, "nomeOperadora"),
     nome: readText(value, "nome", "name"),
     acomodacao: readText(value, "acomodacao"),
@@ -100,31 +133,7 @@ function normalizePlano(value: unknown): Plano {
       typeof value.coparticipacao === "boolean"
         ? value.coparticipacao
         : undefined,
-    faixasEtarias: faixas.map((faixa) => {
-      if (!isRecord(faixa)) {
-        throw new Error("A API retornou uma faixa etária em formato inválido.");
-      }
-      const idadeMinima = Number(faixa.idadeMinima ?? faixa.idadeMin);
-      const rawIdadeMaxima = faixa.idadeMaxima ?? faixa.idadeMax;
-      const idadeMaxima =
-        rawIdadeMaxima === null || rawIdadeMaxima === undefined || rawIdadeMaxima === ""
-          ? null
-          : Number(rawIdadeMaxima);
-      const preco = Number(
-        faixa.preco ?? faixa.valorMensalidade ?? faixa.valor,
-      );
-      if (!Number.isFinite(idadeMinima) || !Number.isFinite(preco)) {
-        throw new Error("A resposta da API contém uma faixa etária inválida.");
-      }
-      return {
-        idadeMinima,
-        idadeMaxima:
-          idadeMaxima !== null && Number.isFinite(idadeMaxima)
-            ? idadeMaxima
-            : null,
-        preco,
-      };
-    }),
+    faixasEtarias,
     ativo: readStatus(value),
   };
 }
@@ -148,9 +157,11 @@ async function getList(path: string, entity: string): Promise<unknown[]> {
 
   if (!response.ok || (isRecord(result) && result.success === false)) {
     throw new Error(
-      isRecord(result) && typeof result.message === "string"
-        ? result.message
-        : `Não foi possível listar ${entity} (status ${response.status}).`,
+      getApiErrorMessage(
+        result,
+        response.status,
+        `Não foi possível listar ${entity} (status ${response.status}).`,
+      ),
     );
   }
 
@@ -167,6 +178,321 @@ export async function listarOperadoras(): Promise<Operadora[]> {
   );
 }
 
+export type OperadoraCadastro = {
+  nome: string;
+  cnpj: string;
+  telefone: string;
+  email: string;
+  registroANS: string;
+  endereco: {
+    rua: string;
+    numero: string;
+    complemento: string;
+    bairro: string;
+    cidade: string;
+    estado: string;
+    cep: string;
+  };
+};
+
+export type OperadoraDetalhe = OperadoraCadastro & {
+  id: number | string;
+};
+
+function parseOperadoraDetalhe(value: unknown): OperadoraDetalhe {
+  if (!isRecord(value)) {
+    throw new Error("A API retornou uma operadora em formato inválido.");
+  }
+  const id = value.id ?? value.operadoraId;
+  const endereco = isRecord(value.endereco) ? value.endereco : null;
+  if ((typeof id !== "number" && typeof id !== "string") || !endereco) {
+    throw new Error("A resposta da API não contém os dados completos da operadora.");
+  }
+
+  const requiredText = (record: Record<string, unknown>, key: string) => {
+    const field = record[key];
+    if (typeof field !== "string") {
+      throw new Error(`A resposta da API não contém ${key} da operadora.`);
+    }
+    return field;
+  };
+  const optionalText = (record: Record<string, unknown>, key: string) => {
+    const field = record[key];
+    return typeof field === "string" ? field : "";
+  };
+
+  return {
+    id,
+    nome: requiredText(value, "nome"),
+    cnpj: requiredText(value, "cnpj"),
+    telefone: requiredText(value, "telefone"),
+    email: requiredText(value, "email"),
+    registroANS: requiredText(value, "registroANS"),
+    endereco: {
+      rua: requiredText(endereco, "rua"),
+      numero: requiredText(endereco, "numero"),
+      complemento: optionalText(endereco, "complemento"),
+      bairro: requiredText(endereco, "bairro"),
+      cidade: requiredText(endereco, "cidade"),
+      estado: requiredText(endereco, "estado"),
+      cep: requiredText(endereco, "cep"),
+    },
+  };
+}
+
+export async function buscarOperadora(
+  id: number | string,
+): Promise<OperadoraDetalhe> {
+  const response = await apiFetch(
+    `/operadoras/buscar/${encodeURIComponent(String(id))}`,
+  );
+  const text = await response.text();
+  let result: unknown = null;
+  try {
+    result = text ? (JSON.parse(text) as unknown) : null;
+  } catch {
+    throw new Error(
+      text || `A API retornou uma resposta inválida (status ${response.status}).`,
+    );
+  }
+
+  if (!response.ok || (isRecord(result) && result.success === false)) {
+    throw new Error(
+      getApiErrorMessage(
+        result,
+        response.status,
+        "Não foi possível carregar a operadora.",
+      ),
+    );
+  }
+  if (!isRecord(result) || !("data" in result)) {
+    throw new Error("A resposta da API não contém os dados da operadora.");
+  }
+  return parseOperadoraDetalhe(result.data);
+}
+
+export async function alterarOperadora(
+  id: number | string,
+  operadora: OperadoraCadastro,
+): Promise<void> {
+  const response = await apiFetch(
+    `/operadoras/alterar/${encodeURIComponent(String(id))}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(operadora),
+    },
+  );
+  const text = await response.text();
+  let result: unknown = null;
+  if (text) {
+    try {
+      result = JSON.parse(text) as unknown;
+    } catch {
+      if (!response.ok) {
+        throw new Error(
+          getApiErrorMessage(
+            text,
+            response.status,
+            "Não foi possível alterar a operadora.",
+          ),
+        );
+      }
+    }
+  }
+  if (!response.ok || (isRecord(result) && result.success === false)) {
+    throw new Error(
+      getApiErrorMessage(
+        result,
+        response.status,
+        "Não foi possível alterar a operadora.",
+      ),
+    );
+  }
+}
+
+export async function cadastrarOperadora(
+  operadora: OperadoraCadastro,
+): Promise<void> {
+  const response = await apiFetch("/operadoras/register", {
+    method: "POST",
+    body: JSON.stringify(operadora),
+  });
+  const text = await response.text();
+  let result: unknown = null;
+
+  if (text) {
+    try {
+      result = JSON.parse(text) as unknown;
+    } catch {
+      if (!response.ok) {
+        throw new Error(
+          getApiErrorMessage(
+            text,
+            response.status,
+            "Não foi possível cadastrar a operadora.",
+          ),
+        );
+      }
+    }
+  }
+
+  if (!response.ok || (isRecord(result) && result.success === false)) {
+    throw new Error(
+      getApiErrorMessage(
+        result,
+        response.status,
+        "Não foi possível cadastrar a operadora.",
+      ),
+    );
+  }
+}
+
 export async function listarPlanosApi(): Promise<Plano[]> {
   return (await getList("/planos/listar", "planos")).map(normalizePlano);
+}
+
+export async function alterarStatusPlano(
+  id: number | string,
+): Promise<boolean | null> {
+  const response = await apiFetch(
+    `/planos/alterarStatus/${encodeURIComponent(String(id))}`,
+  );
+  const text = await response.text();
+  let result: unknown = null;
+  if (text) {
+    try {
+      result = JSON.parse(text) as unknown;
+    } catch {
+      if (!response.ok) {
+        throw new Error(
+          getApiErrorMessage(
+            text,
+            response.status,
+            "Não foi possível alterar o status do plano.",
+          ),
+        );
+      }
+    }
+  }
+
+  if (!response.ok || (isRecord(result) && result.success === false)) {
+    throw new Error(
+      getApiErrorMessage(
+        result,
+        response.status,
+        "Não foi possível alterar o status do plano.",
+      ),
+    );
+  }
+
+  if (isRecord(result) && typeof result.data === "string") {
+    const status = result.data.toLocaleUpperCase("pt-BR");
+    if (status === "STATUS_ATIVO" || status === "ATIVO") return true;
+    if (status === "STATUS_INATIVO" || status === "INATIVO") return false;
+  }
+
+  return null;
+}
+
+export async function contarPlanosApi(): Promise<number> {
+  return (await getList("/planos/listar", "planos")).length;
+}
+
+export async function contarOperadorasApi(): Promise<number> {
+  return (await getList("/operadoras/listar", "operadoras")).length;
+}
+
+export type PlanoCadastro = {
+  nome: string;
+  coparticipacao: boolean;
+  status: "STATUS_ATIVO" | "STATUS_INATIVO";
+  operadoraid: number;
+  faixasEtarias: Array<{
+    idadeMin: number;
+    idadeMax: number | null;
+    valorMensalidade: number;
+  }>;
+};
+
+export type PlanoAlteracao = {
+  nome: string;
+  coparticipacao: boolean;
+  operadoraid: number;
+  faixasEtarias: Array<{
+    idadeMin: number;
+    idadeMax: number | null;
+    valorMensalidade: number;
+  }>;
+};
+
+export async function alterarPlano(
+  id: number | string,
+  plano: PlanoAlteracao,
+): Promise<void> {
+  const response = await apiFetch(
+    `/planos/alterar/${encodeURIComponent(String(id))}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(plano),
+    },
+  );
+  const text = await response.text();
+  let result: unknown = null;
+  if (text) {
+    try {
+      result = JSON.parse(text) as unknown;
+    } catch {
+      if (!response.ok) {
+        throw new Error(
+          getApiErrorMessage(
+            text,
+            response.status,
+            "Não foi possível alterar o plano.",
+          ),
+        );
+      }
+    }
+  }
+  if (!response.ok || (isRecord(result) && result.success === false)) {
+    throw new Error(
+      getApiErrorMessage(
+        result,
+        response.status,
+        "Não foi possível alterar o plano.",
+      ),
+    );
+  }
+}
+
+export async function cadastrarPlano(plano: PlanoCadastro): Promise<void> {
+  const response = await apiFetch("/planos/register", {
+    method: "POST",
+    body: JSON.stringify(plano),
+  });
+  const text = await response.text();
+  let result: unknown = null;
+  if (text) {
+    try {
+      result = JSON.parse(text) as unknown;
+    } catch {
+      if (!response.ok) {
+        throw new Error(
+          getApiErrorMessage(
+            text,
+            response.status,
+            "Não foi possível cadastrar o plano.",
+          ),
+        );
+      }
+    }
+  }
+  if (!response.ok || (isRecord(result) && result.success === false)) {
+    throw new Error(
+      getApiErrorMessage(
+        result,
+        response.status,
+        "Não foi possível cadastrar o plano.",
+      ),
+    );
+  }
 }

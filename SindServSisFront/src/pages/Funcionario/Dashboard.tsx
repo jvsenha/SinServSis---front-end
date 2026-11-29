@@ -1,7 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import type { ReactNode } from "react";
 import { Sidebar } from "../../components/Sidebar";
-import type { SearchAssociados } from "../Associados/FichasAssoc";
 import type { Beneficiario } from "../../services/beneficiarios";
 import type { Dependente } from "../../services/dependentes";
 import type { Associado } from "../Associados/associadosData";
@@ -69,6 +68,11 @@ const ListarDep = lazy(() =>
 const AlterarDep = lazy(() =>
   import("../Dependente/AlterarDep").then((module) => ({
     default: module.AlterarDep,
+  })),
+);
+const DashboardResumoView = lazy(() =>
+  import("./DashboardResumo").then((module) => ({
+    default: module.DashboardResumoView,
   })),
 );
 
@@ -163,11 +167,7 @@ const DefaultPageView = ({ title }: { title: string }) => (
   <h2 className="text-3xl font-bold text-(--text)">{title}</h2>
 );
 
-type DashboardProps = {
-  onSearchAssociados?: SearchAssociados;
-};
-
-export function Dashboard({ onSearchAssociados }: DashboardProps) {
+export function Dashboard() {
   const [selectedPage, setSelectedPage] = useState("Visão geral");
   const [beneficiarioEditando, setBeneficiarioEditando] =
     useState<Beneficiario | null>(null);
@@ -175,6 +175,9 @@ export function Dashboard({ onSearchAssociados }: DashboardProps) {
     useState<Dependente | null>(null);
   const [associadoEditando, setAssociadoEditando] =
     useState<Associado | null>(null);
+  const [operadoraEditandoId, setOperadoraEditandoId] = useState<
+    number | string | null
+  >(null);
 
   return (
     <div>
@@ -226,8 +229,10 @@ export function Dashboard({ onSearchAssociados }: DashboardProps) {
                 setSelectedPage("Alterar beneficiário");
               }}
             />
+          ) : selectedPage === "Visão geral" ? (
+            <DashboardResumoView />
           ) : selectedPage === "Fichas" ? (
-            <FichasAssoc onSearch={onSearchAssociados} />
+            <FichasAssoc />
           ) : selectedPage === "Alterar associado" && associadoEditando ? (
             <CadastrarAssoc
               key={associadoEditando.id}
@@ -243,9 +248,27 @@ export function Dashboard({ onSearchAssociados }: DashboardProps) {
                 setSelectedPage("Alterar associado");
               }}
             />
+          ) : selectedPage === "Alterar operadora" &&
+            operadoraEditandoId !== null ? (
+            <CadastroOperadora
+              key={operadoraEditandoId}
+              operadoraId={operadoraEditandoId}
+              onCancel={() => {
+                setOperadoraEditandoId(null);
+                setSelectedPage("Listar operadoras");
+              }}
+              onSaved={() => {
+                setOperadoraEditandoId(null);
+                setSelectedPage("Listar operadoras");
+              }}
+            />
           ) : selectedPage === "Listar operadoras" ? (
             <ListarOperadoras
               onRequestCreate={() => setSelectedPage("Cadastrar operadora")}
+              onEdit={(operadora) => {
+                setOperadoraEditandoId(operadora.id);
+                setSelectedPage("Alterar operadora");
+              }}
             />
           ) : selectedPage === "Listar planos" ? (
             <ListaPlano

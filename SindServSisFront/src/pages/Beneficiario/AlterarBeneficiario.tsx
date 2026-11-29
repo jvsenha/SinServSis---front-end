@@ -1,5 +1,5 @@
 import type { FormEvent } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   alterarBeneficiario,
   toApiDate,
@@ -9,6 +9,7 @@ import type {
   Beneficiario,
   BeneficiarioInput,
 } from "../../services/beneficiarios";
+import { toast } from "react-toastify";
 
 type AlterarBeneficiarioProps = {
   beneficiario: Beneficiario;
@@ -25,15 +26,20 @@ export function AlterarBeneficiario({
   onSaved,
 }: AlterarBeneficiarioProps) {
   const [isSaving, setIsSaving] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
-  const [successMessage, setSuccessMessage] = useState("");
+  const isDemo = String(beneficiario.id).startsWith("demo-");
+
+  useEffect(() => {
+    if (isDemo) {
+      toast.info(
+        "Este beneficiário é um exemplo de demonstração; alterações não serão enviadas à API.",
+      );
+    }
+  }, [isDemo]);
 
   const salvarAlteracao = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setErrorMessage("");
-    setSuccessMessage("");
-    if (String(beneficiario.id).startsWith("demo-")) {
-      setErrorMessage(
+    if (isDemo) {
+      toast.error(
         "Este beneficiário é um exemplo de demonstração. As alterações não são enviadas para a API.",
       );
       return;
@@ -60,7 +66,7 @@ export function AlterarBeneficiario({
         (!Number.isInteger(Number(dependenteValue)) ||
           Number(dependenteValue) <= 0))
     ) {
-      setErrorMessage(
+      toast.error(
         "Informe IDs numéricos válidos para associado, plano e dependente.",
       );
       return;
@@ -69,10 +75,10 @@ export function AlterarBeneficiario({
     setIsSaving(true);
     try {
       await alterarBeneficiario(beneficiario.id, beneficiarioAtualizado);
-      setSuccessMessage("Beneficiário alterado com sucesso.");
+      toast.success("Beneficiário alterado com sucesso.");
       onSaved?.();
     } catch (error) {
-      setErrorMessage(
+      toast.error(
         error instanceof Error
           ? `Não foi possível alterar o beneficiário: ${error.message}`
           : "Não foi possível alterar o beneficiário.",
@@ -92,12 +98,6 @@ export function AlterarBeneficiario({
           <p className="mt-2 text-(--muted)">
             Atualize os dados do beneficiário #{beneficiario.id}.
           </p>
-          {String(beneficiario.id).startsWith("demo-") && (
-            <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-              Registro de demonstração: esta tela serve para testar a navegação
-              e não salva alterações na API.
-            </p>
-          )}
         </div>
         <button
           type="button"
@@ -121,7 +121,7 @@ export function AlterarBeneficiario({
                 type="number"
                 min="1"
                 required
-                defaultValue={beneficiario.associadoId}
+                defaultValue={beneficiario.associadoId ?? ""}
                 className={inputClass}
               />
             </label>
@@ -132,7 +132,7 @@ export function AlterarBeneficiario({
                 type="number"
                 min="1"
                 required
-                defaultValue={beneficiario.planoId}
+                defaultValue={beneficiario.planoId ?? ""}
                 className={inputClass}
               />
             </label>
@@ -162,7 +162,7 @@ export function AlterarBeneficiario({
                 name="dataNasc"
                 type="date"
                 required
-                defaultValue={toInputDate(beneficiario.dataNasc)}
+                defaultValue={toInputDate(beneficiario.dataNasc ?? "")}
                 className={inputClass}
               />
             </label>
@@ -178,18 +178,6 @@ export function AlterarBeneficiario({
           </div>
         </section>
 
-        {(errorMessage || successMessage) && (
-          <p
-            role={errorMessage ? "alert" : "status"}
-            className={`rounded-lg p-3 text-sm ${
-              errorMessage
-                ? "bg-red-50 text-red-800"
-                : "bg-green-50 text-green-800"
-            }`}
-          >
-            {errorMessage || successMessage}
-          </p>
-        )}
         <div className="flex justify-end">
           <button
             type="submit"

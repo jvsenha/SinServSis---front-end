@@ -1,9 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listarAssociados } from "../services/beneficiarios";
 import type { AssociadoOption } from "../services/beneficiarios";
+import { toast } from "react-toastify";
 
 type AssociadoSearchSelectProps = {
+  id?: string;
+  label?: string;
   initialName?: string;
+  required?: boolean;
+  placeholder?: string;
   onSelect: (associado: AssociadoOption | null) => void;
 };
 
@@ -11,14 +16,22 @@ const inputClass =
   "h-12 w-full rounded-lg border-[1.5px] border-black bg-white px-4 text-gray-900 shadow-[2.5px_3px_0_#000] outline-none transition-shadow focus:shadow-[5.5px_7px_0_#000]";
 
 export function AssociadoSearchSelect({
+  id = "associado-nome",
+  label = "Associado",
   initialName = "",
+  required = true,
+  placeholder,
   onSelect,
 }: AssociadoSearchSelectProps) {
   const [associados, setAssociados] = useState<AssociadoOption[]>([]);
   const [selected, setSelected] = useState<AssociadoOption | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
-  const [errorMessage, setErrorMessage] = useState("");
   const [isLoading, setIsLoading] = useState(true);
+  const onSelectRef = useRef(onSelect);
+
+  useEffect(() => {
+    onSelectRef.current = onSelect;
+  }, [onSelect]);
 
   useEffect(() => {
     let active = true;
@@ -36,12 +49,12 @@ export function AssociadoSearchSelect({
           : undefined;
         if (initialMatch) {
           setSelected(initialMatch);
-          onSelect(initialMatch);
+          onSelectRef.current(initialMatch);
         }
       })
       .catch((error: unknown) => {
         if (active) {
-          setErrorMessage(
+          toast.error(
             error instanceof Error
               ? `Não foi possível carregar os associados: ${error.message}`
               : "Não foi possível carregar os associados.",
@@ -54,49 +67,58 @@ export function AssociadoSearchSelect({
     return () => {
       active = false;
     };
-  }, [initialName, onSelect]);
+  }, [initialName]);
 
-  const matches = associados.filter((associado) =>
-    associado.nome
-      .toLocaleLowerCase("pt-BR")
-      .includes(searchTerm.trim().toLocaleLowerCase("pt-BR")),
+  const normalizedSearch = searchTerm.trim().toLocaleLowerCase("pt-BR");
+  const matches = associados.filter(
+    (associado) =>
+      associado.nome.toLocaleLowerCase("pt-BR").includes(normalizedSearch) ||
+      Boolean(
+        associado.matricula
+          ?.toLocaleLowerCase("pt-BR")
+          .includes(normalizedSearch),
+      ),
   );
 
   const selectAssociado = (associado: AssociadoOption) => {
     setSelected(associado);
     setSearchTerm("");
-    onSelect(associado);
+    onSelectRef.current(associado);
   };
 
   const clearSelection = () => {
     setSelected(null);
     setSearchTerm("");
-    onSelect(null);
+    onSelectRef.current(null);
   };
 
   return (
     <div className="relative grid gap-2 text-sm font-medium text-(--text)">
-      <label htmlFor="associado-nome">Associado</label>
+      <label htmlFor={id}>{label}</label>
       <input
-        id="associado-nome"
+        id={id}
         type="search"
         autoComplete="off"
-        required
-        placeholder={isLoading ? "Carregando associados..." : "Pesquise pelo nome"}
+        required={required}
+        placeholder={
+          isLoading
+            ? "Carregando associados..."
+            : placeholder ?? "Pesquise pelo nome ou matrícula"
+        }
         value={selected?.nome ?? searchTerm}
         onChange={(event) => {
           setSelected(null);
-          onSelect(null);
+          onSelectRef.current(null);
           setSearchTerm(event.target.value);
         }}
         className={inputClass}
         aria-autocomplete="list"
         aria-expanded={!selected && Boolean(searchTerm.trim()) && matches.length > 0}
-        aria-controls="associado-search-options"
+        aria-controls={`${id}-options`}
       />
       {!selected && searchTerm.trim() && (
         <ul
-          id="associado-search-options"
+          id={`${id}-options`}
           role="listbox"
           aria-label="Associados correspondentes"
           className="absolute top-full z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-xl border border-(--border) bg-white p-1 shadow-lg"
@@ -110,6 +132,11 @@ export function AssociadoSearchSelect({
                   onClick={() => selectAssociado(associado)}
                 >
                   {associado.nome}
+                  {associado.matricula && (
+                    <span className="ml-2 text-xs text-(--muted)">
+                      Matrícula: {associado.matricula}
+                    </span>
+                  )}
                 </button>
               </li>
             ))
@@ -128,11 +155,6 @@ export function AssociadoSearchSelect({
         >
           Trocar associado
         </button>
-      )}
-      {errorMessage && (
-        <span role="alert" className="text-xs text-red-800">
-          {errorMessage}
-        </span>
       )}
     </div>
   );

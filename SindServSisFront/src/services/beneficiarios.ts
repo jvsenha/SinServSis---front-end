@@ -1,27 +1,42 @@
-import { apiFetch } from "./api";
+import { apiFetch, getApiErrorMessage } from "./api";
 
 export type Beneficiario = {
   id: number | string;
+  dataInicio: string;
+  dataNasc?: string;
+  titular: boolean;
+  planoId?: number;
+  nomePlano?: string;
+  nomeBeneficiario?: string;
+  associadoId?: number;
+  ativo: boolean | null;
+  nomeAssociado?: string;
+  nomeDependente?: string | null;
+  dependenteId?: number | null;
+  idade?: number | null;
+  mensalidade?: number | null;
+};
+
+export type BeneficiarioInput = {
   dataInicio: string;
   dataNasc: string;
   titular: boolean;
   planoId: number;
   associadoId: number;
   dependenteId: number | null;
-  ativo: boolean | null;
-  nomeAssociado?: string;
 };
-
-export type BeneficiarioInput = Omit<Beneficiario, "id" | "ativo" | "nomeAssociado">;
 
 export type AssociadoOption = {
   id: number;
   nome: string;
+  matricula?: string;
+  dataNasc?: string;
 };
 
 export type DependentOption = {
   id: number;
   nome: string;
+  dataNasc?: string;
 };
 
 export type PlanOption = {
@@ -33,23 +48,35 @@ async function request(path: string, init?: RequestInit) {
   const response = await apiFetch(path, {
     ...init,
   });
-
-  if (!response.ok) {
-    const details = await response.text();
-    throw new Error(
-      details || `A API retornou o status ${response.status}.`,
-    );
-  }
-
   if (response.status === 204) return null;
 
   const responseText = await response.text();
-  if (!responseText) return null;
+  if (!responseText) {
+    if (!response.ok) {
+      throw new Error(getApiErrorMessage(null, response.status));
+    }
+    return null;
+  }
+
+  let result: unknown;
   try {
-    return JSON.parse(responseText) as unknown;
+    result = JSON.parse(responseText) as unknown;
   } catch {
+    if (!response.ok) {
+      throw new Error(getApiErrorMessage(responseText, response.status));
+    }
     return responseText;
   }
+
+  if (
+    !response.ok ||
+    (isRecord(result) && result.success === false)
+  ) {
+    throw new Error(
+      getApiErrorMessage(result, response.status, "A solicitação falhou."),
+    );
+  }
+  return result;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -86,9 +113,17 @@ function readStatus(record: Record<string, unknown>): boolean | null {
   const status = record.ativo ?? record.status;
   if (typeof status === "boolean") return status;
   if (typeof status === "string") {
-    const normalized = status.toLocaleLowerCase("pt-BR");
-    if (["ativo", "active", "true"].includes(normalized)) return true;
-    if (["inativo", "inactive", "false"].includes(normalized)) return false;
+    const normalized = status.trim().toLocaleUpperCase("pt-BR");
+    if (
+      ["STATUS_ATIVO", "ATIVO", "ACTIVE", "TRUE"].includes(normalized)
+    ) {
+      return true;
+    }
+    if (
+      ["STATUS_INATIVO", "INATIVO", "INACTIVE", "FALSE"].includes(normalized)
+    ) {
+      return false;
+    }
   }
   return null;
 }
@@ -101,23 +136,53 @@ function normalizeBeneficiario(value: unknown): Beneficiario {
   const record = isRecord(value.beneficiario)
     ? { ...value.beneficiario, ...value }
     : value;
-  const associado = isRecord(record.associado) ? record.associado : null;
   const id = record.id ?? record.beneficiarioId;
   if (typeof id !== "number" && typeof id !== "string") {
     throw new Error("A resposta da API não contém o ID do beneficiário.");
   }
+  const associado = isRecord(record.associado) ? record.associado : null;
+  const plano = isRecord(record.plano) ? record.plano : null;
+  const dependente = isRecord(record.dependente) ? record.dependente : null;
+  const planoIdValue = record.planoId ?? plano?.id;
+  const associadoIdValue = record.associadoId ?? associado?.id;
+  const dependenteIdValue = record.dependenteId ?? dependente?.id;
+  const optionalNumber = (value: unknown, field: string) =>
+    value === null || value === undefined || value === ""
+      ? undefined
+      : getNumber(value, field);
+  const planoId = optionalNumber(planoIdValue, "plano");
+  const associadoId = optionalNumber(associadoIdValue, "associado");
+  const dependenteId =
+    dependenteIdValue === null
+      ? null
+      : optionalNumber(dependenteIdValue, "dependente");
+  const idade = optionalNumber(record.idade, "idade");
+  const mensalidade = optionalNumber(record.mensalidade, "mensalidade");
 
   return {
     id,
     dataInicio: String(record.dataInicio ?? ""),
-    dataNasc: String(record.dataNasc ?? ""),
+    ...(typeof record.dataNasc === "string"
+      ? { dataNasc: record.dataNasc }
+      : {}),
     titular: Boolean(record.titular),
-    planoId: getNumber(record.planoId ?? (isRecord(record.plano) ? record.plano.id : undefined), "plano"),
-    associadoId: getNumber(record.associadoId ?? associado?.id, "associado"),
-    dependenteId:
-      record.dependenteId === null || record.dependenteId === undefined
-        ? null
-        : getNumber(record.dependenteId, "dependente"),
+    ...(planoId !== undefined ? { planoId } : {}),
+    nomePlano:
+      typeof record.nomePlano === "string"
+        ? record.nomePlano
+        : typeof plano?.nome === "string"
+          ? plano.nome
+          : undefined,
+    nomeBeneficiario:
+      typeof record.nomeBeneficiario === "string"
+        ? record.nomeBeneficiario
+        : typeof record.nomeDependente === "string"
+          ? record.nomeDependente
+          : typeof record.nomeAssociado === "string"
+            ? record.nomeAssociado
+            : undefined,
+    ...(associadoId !== undefined ? { associadoId } : {}),
+    ...(dependenteId !== undefined ? { dependenteId } : {}),
     ativo: readStatus(record),
     nomeAssociado:
       typeof record.nomeAssociado === "string"
@@ -125,6 +190,14 @@ function normalizeBeneficiario(value: unknown): Beneficiario {
         : typeof associado?.nome === "string"
           ? associado.nome
           : undefined,
+    nomeDependente:
+      typeof record.nomeDependente === "string"
+        ? record.nomeDependente
+        : typeof dependente?.nome === "string"
+          ? dependente.nome
+          : null,
+    ...(idade !== undefined ? { idade } : {}),
+    ...(mensalidade !== undefined ? { mensalidade } : {}),
   };
 }
 
@@ -132,9 +205,11 @@ export async function listarBeneficiarios(): Promise<Beneficiario[]> {
   const response = await request("/beneficiario/listar");
   if (isRecord(response) && response.success === false) {
     throw new Error(
-      typeof response.message === "string"
-        ? response.message
-        : "A API não conseguiu listar os beneficiários.",
+      getApiErrorMessage(
+        response,
+        200,
+        "A API não conseguiu listar os beneficiários.",
+      ),
     );
   }
   return unwrapList(response, ["beneficiarios", "data", "content"]).map(
@@ -142,8 +217,22 @@ export async function listarBeneficiarios(): Promise<Beneficiario[]> {
   );
 }
 
+export async function buscarDetalhesBeneficiario(
+  id: Beneficiario["id"],
+): Promise<Beneficiario> {
+  const response = await request(
+    `/beneficiario/detalhes/${encodeURIComponent(String(id))}`,
+  );
+  if (!isRecord(response) || !("data" in response)) {
+    throw new Error(
+      "A resposta da API não contém os detalhes do beneficiário.",
+    );
+  }
+  return normalizeBeneficiario(response.data);
+}
+
 export async function listarAssociados(): Promise<AssociadoOption[]> {
-  const response = await request("/associado/listar");
+  const response = await request("/assoc/listar");
   return unwrapList(response, ["associados", "data", "content"]).map((item) => {
     if (!isRecord(item)) {
       throw new Error("A API retornou um associado em formato inválido.");
@@ -151,6 +240,12 @@ export async function listarAssociados(): Promise<AssociadoOption[]> {
     return {
       id: getNumber(item.id ?? item.associadoId, "associado"),
       nome: String(item.nome ?? item.name ?? `Associado #${item.id}`),
+      ...(typeof item.matricula === "string"
+        ? { matricula: item.matricula }
+        : {}),
+      ...(typeof (item.dataNasc ?? item.dataNascimento) === "string"
+        ? { dataNasc: String(item.dataNasc ?? item.dataNascimento) }
+        : {}),
     };
   });
 }
@@ -161,9 +256,11 @@ export async function listarDependentes(
   const response = await request("/dependente/listar");
   if (isRecord(response) && response.success === false) {
     throw new Error(
-      typeof response.message === "string"
-        ? response.message
-        : "A API não conseguiu listar os dependentes.",
+      getApiErrorMessage(
+        response,
+        200,
+        "A API não conseguiu listar os dependentes.",
+      ),
     );
   }
   return unwrapList(response, ["dependentes", "data", "content"])
@@ -180,6 +277,11 @@ export async function listarDependentes(
     return {
       id: getNumber(item.id ?? item.dependenteId, "dependente"),
       nome: String(item.nome ?? item.name ?? `Dependente #${item.id}`),
+      ...(typeof (item.dataNasc ?? item.dataNascimento) === "string"
+        ? { dataNasc: String(item.dataNasc ?? item.dataNascimento) }
+        : typeof item.data === "string"
+          ? { dataNasc: item.data }
+          : {}),
     };
     });
 }
@@ -188,20 +290,24 @@ export async function listarPlanos(): Promise<PlanOption[]> {
   const response = await request("/planos/listar");
   if (isRecord(response) && response.success === false) {
     throw new Error(
-      typeof response.message === "string"
-        ? response.message
-        : "A API não conseguiu listar os planos.",
+      getApiErrorMessage(
+        response,
+        200,
+        "A API não conseguiu listar os planos.",
+      ),
     );
   }
   return unwrapList(response, ["planos", "data", "content"])
-    .filter((item) => isRecord(item) && readStatus(item) === true)
+    .filter((item) => isRecord(item) && readStatus(item) !== false)
     .map((item) => {
     if (!isRecord(item)) {
       throw new Error("A API retornou um plano em formato inválido.");
     }
     return {
       id: getNumber(item.id ?? item.planoId, "plano"),
-      nome: String(item.nome ?? item.name ?? `Plano #${item.id}`),
+      nome: String(
+        item.nome ?? item.nomePlano ?? item.name ?? `Plano #${item.id}`,
+      ),
     };
     });
 }
@@ -227,11 +333,14 @@ export async function alterarBeneficiario(
 
 export async function alterarStatusBeneficiario(
   id: Beneficiario["id"],
-): Promise<void> {
-  await request(
-    `/beneficiario/alterarStatus/${encodeURIComponent(id)}`,
-    { method: "PATCH" },
+): Promise<boolean | null> {
+  const response = await request(
+    `/beneficiario/alterarStatus/${encodeURIComponent(String(id))}`,
   );
+  if (isRecord(response) && typeof response.data === "string") {
+    return readStatus({ status: response.data });
+  }
+  return null;
 }
 
 export function toApiDate(value: string): string {

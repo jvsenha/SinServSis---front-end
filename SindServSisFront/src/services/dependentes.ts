@@ -1,4 +1,4 @@
-import { apiFetch } from "./api";
+import { apiFetch, getApiErrorMessage } from "./api";
 
 export type Dependente = {
   id: number | string;
@@ -22,19 +22,31 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
     ...init,
   });
 
-  if (!response.ok) {
-    const message = await response.text();
-    throw new Error(message || `A API retornou o status ${response.status}.`);
-  }
   if (response.status === 204) return null;
 
   const text = await response.text();
-  if (!text) return null;
+  if (!text) {
+    if (!response.ok) {
+      throw new Error(getApiErrorMessage(null, response.status));
+    }
+    return null;
+  }
+  let result: unknown;
   try {
-    return JSON.parse(text) as unknown;
+    result = JSON.parse(text) as unknown;
   } catch {
+    if (!response.ok) {
+      throw new Error(getApiErrorMessage(text, response.status));
+    }
     return text;
   }
+
+  if (!response.ok || (isRecord(result) && result.success === false)) {
+    throw new Error(
+      getApiErrorMessage(result, response.status, "A solicitação falhou."),
+    );
+  }
+  return result;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -95,9 +107,11 @@ export async function listarDependentes(): Promise<Dependente[]> {
   const response = await request("/dependente/listar");
   if (isRecord(response) && response.success === false) {
     throw new Error(
-      typeof response.message === "string"
-        ? response.message
-        : "A API não conseguiu listar os dependentes.",
+      getApiErrorMessage(
+        response,
+        200,
+        "A API não conseguiu listar os dependentes.",
+      ),
     );
   }
   const list = unwrapList(response);

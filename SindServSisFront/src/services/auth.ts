@@ -1,4 +1,8 @@
-import { apiFetch, AUTH_TOKEN_STORAGE_KEY } from "./api";
+import {
+  apiFetch,
+  AUTH_TOKEN_STORAGE_KEY,
+  getApiErrorMessage,
+} from "./api";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -30,8 +34,10 @@ export async function login(email: string, senha: string): Promise<void> {
       ? resultRecord.message
       : null;
 
-  if (!response.ok) {
-    throw new Error(message || `A API retornou o status ${response.status}.`);
+  if (!response.ok || resultRecord?.success === false) {
+    throw new Error(
+      getApiErrorMessage(result, response.status, "Não foi possível entrar."),
+    );
   }
 
   const data = resultRecord && isRecord(resultRecord.data) ? resultRecord.data : null;
@@ -67,12 +73,13 @@ export async function registerAssoc(cadastro: unknown): Promise<void> {
   }
 
   const resultRecord = isRecord(result) ? result : null;
-  const message =
-    resultRecord && typeof resultRecord.message === "string"
-      ? resultRecord.message
-      : responseText;
-
   if (!response.ok || resultRecord?.success === false) {
-    throw new Error(message || `A API retornou o status ${response.status}.`);
+    throw new Error(
+      getApiErrorMessage(
+        result ?? responseText,
+        response.status,
+        "Não foi possível cadastrar o associado.",
+      ),
+    );
   }
 }

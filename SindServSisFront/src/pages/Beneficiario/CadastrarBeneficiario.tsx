@@ -2,11 +2,17 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import {
   cadastrarBeneficiario,
-  listarAssociados,
+  listarAssociados as listarAssociadosDisponiveis,
   listarDependentes,
-  listarPlanos,
   toApiDate,
+  toInputDate,
 } from "../../services/beneficiarios";
+import {
+  buscarAssociado,
+  listarAssociadosSemPlano,
+} from "../../services/associados";
+import { listarPlanosApi } from "../../services/catalogos";
+import { toast } from "react-toastify";
 import type {
   AssociadoOption,
   BeneficiarioInput,
@@ -21,6 +27,11 @@ type CadastrarBeneficiarioProps = {
 
 const inputClass =
   "h-12 w-full rounded-lg border-[1.5px] border-black bg-white px-4 text-gray-900 shadow-[2.5px_3px_0_#000] outline-none transition-shadow focus:shadow-[5.5px_7px_0_#000]";
+const tiposBeneficiario = [
+  { value: "titular", label: "Titular" },
+  { value: "dependente", label: "Dependente" },
+] as const;
+type TipoBeneficiario = (typeof tiposBeneficiario)[number]["value"];
 
 function todayAsInputDate() {
   const today = new Date();
@@ -33,51 +44,127 @@ export function CadastrarBeneficiario({
   onCancel,
   onSaved,
 }: CadastrarBeneficiarioProps) {
+  const [tipoBeneficiario, setTipoBeneficiario] =
+    useState<TipoBeneficiario>("titular");
   const [associados, setAssociados] = useState<AssociadoOption[]>([]);
-  const [associadosError, setAssociadosError] = useState("");
+  const [isLoadingAssociados, setIsLoadingAssociados] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedAssociado, setSelectedAssociado] =
     useState<AssociadoOption | null>(null);
+  const [isLoadingDataNascAssociado, setIsLoadingDataNascAssociado] =
+    useState(false);
   const [selectedDependenteId, setSelectedDependenteId] = useState("");
   const [dependentes, setDependentes] = useState<DependentOption[]>([]);
-  const [dependentesError, setDependentesError] = useState("");
   const [isLoadingDependentes, setIsLoadingDependentes] = useState(false);
   const [planos, setPlanos] = useState<PlanOption[]>([]);
-  const [planosError, setPlanosError] = useState("");
   const [isLoadingPlanos, setIsLoadingPlanos] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
-  const [successMessage, setSuccessMessage] = useState("");
 
   useEffect(() => {
     let active = true;
-    listarAssociados()
+    setAssociados([]);
+    setIsLoadingAssociados(true);
+    const carregarAssociados =
+      tipoBeneficiario === "titular"
+        ? listarAssociadosSemPlano().then((resultado) =>
+            resultado.map((associado) => {
+              const id = Number(associado.id);
+              if (!Number.isInteger(id) || id <= 0) {
+                throw new Error("A API retornou um ID de associado inválido.");
+              }
+              return { id, nome: associado.nome, dataNasc: associado.dataNasc };
+            }),
+          )
+        : listarAssociadosDisponiveis();
+
+    carregarAssociados
       .then((resultado) => {
         if (active) setAssociados(resultado);
       })
       .catch((error: unknown) => {
         if (active) {
-          setAssociadosError(
+          toast.error(
             error instanceof Error
               ? `Não foi possível carregar os associados: ${error.message}`
               : "Não foi possível carregar os associados.",
           );
         }
+      })
+      .finally(() => {
+        if (active) setIsLoadingAssociados(false);
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [tipoBeneficiario]);
 
   useEffect(() => {
+    const associadoId = selectedAssociado?.id;
+    if (
+      !associadoId ||
+      tipoBeneficiario !== "titular" ||
+      selectedAssociado.dataNasc
+    ) {
+      setIsLoadingDataNascAssociado(false);
+      return;
+    }
+
     let active = true;
-    listarPlanos()
-      .then((resultado) => {
-        if (active) setPlanos(resultado);
+    setIsLoadingDataNascAssociado(true);
+    buscarAssociado(associadoId)
+      .then((associado) => {
+        if (!active) return;
+        if (associado.dataNasc) {
+          setSelectedAssociado((current) =>
+            current && current.id === associadoId
+              ? { ...current, dataNasc: associado.dataNasc }
+              : current,
+          );
+        } else {
+          toast.error(
+            "O cadastro do associado não possui data de nascimento.",
+          );
+        }
       })
       .catch((error: unknown) => {
         if (active) {
-          setPlanosError(
+          toast.error(
+            error instanceof Error
+              ? `Não foi possível carregar a data de nascimento: ${error.message}`
+              : "Não foi possível carregar a data de nascimento do associado.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoadingDataNascAssociado(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedAssociado?.id, selectedAssociado?.dataNasc, tipoBeneficiario]);
+
+  useEffect(() => {
+    let active = true;
+    listarPlanosApi()
+      .then((resultado) => {
+        if (active) {
+          setPlanos(
+            resultado
+              .filter((plano) => plano.ativo)
+              .map((plano) => {
+                const id = Number(plano.id);
+                if (!Number.isInteger(id) || id <= 0) {
+                  throw new Error("A API retornou um ID de plano inválido.");
+                }
+                return { id, nome: plano.nome };
+              }),
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          toast.error(
             error instanceof Error
               ? `Não foi possível carregar os planos: ${error.message}`
               : "Não foi possível carregar os planos.",
@@ -95,7 +182,6 @@ export function CadastrarBeneficiario({
   useEffect(() => {
     if (!selectedAssociado) {
       setDependentes([]);
-      setDependentesError("");
       setSelectedDependenteId("");
       return;
     }
@@ -103,7 +189,6 @@ export function CadastrarBeneficiario({
     let active = true;
     setDependentes([]);
     setSelectedDependenteId("");
-    setDependentesError("");
     setIsLoadingDependentes(true);
     listarDependentes(selectedAssociado.id)
       .then((resultado) => {
@@ -111,7 +196,7 @@ export function CadastrarBeneficiario({
       })
       .catch((error: unknown) => {
         if (active) {
-          setDependentesError(
+          toast.error(
             error instanceof Error
               ? `Não foi possível carregar os dependentes: ${error.message}`
               : "Não foi possível carregar os dependentes.",
@@ -131,19 +216,43 @@ export function CadastrarBeneficiario({
       searchTerm.trim().toLocaleLowerCase("pt-BR"),
     ),
   );
+  const dependenteSelecionado = dependentes.find(
+    (dependente) => String(dependente.id) === selectedDependenteId,
+  );
+  const dataNascSelecionada =
+    tipoBeneficiario === "titular"
+      ? selectedAssociado?.dataNasc
+      : dependenteSelecionado?.dataNasc;
+  const dataNascInput = dataNascSelecionada
+    ? toInputDate(dataNascSelecionada)
+    : "";
 
   const enviarCadastro = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setErrorMessage("");
-    setSuccessMessage("");
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const associadoId = selectedAssociado?.id ?? 0;
     const planoId = Number(form.get("planoId"));
-    const dependenteValue = selectedDependenteId;
+    const dependenteValue =
+      tipoBeneficiario === "dependente" ? selectedDependenteId : "";
+    if (!selectedAssociado) {
+      toast.error("Selecione um associado para continuar.");
+      return;
+    }
+    if (tipoBeneficiario === "dependente" && !dependenteValue) {
+      toast.error("Selecione um dependente para continuar.");
+      return;
+    }
+    if (!dataNascInput) {
+      toast.error(
+        "A data de nascimento não está informada no cadastro selecionado.",
+      );
+      return;
+    }
     const beneficiario: BeneficiarioInput = {
       dataInicio: toApiDate(String(form.get("dataInicio"))),
-      dataNasc: toApiDate(String(form.get("dataNasc"))),
-      titular: !dependenteValue,
+      dataNasc: toApiDate(dataNascInput),
+      titular: tipoBeneficiario === "titular",
       planoId,
       associadoId,
       dependenteId: dependenteValue ? Number(dependenteValue) : null,
@@ -158,7 +267,7 @@ export function CadastrarBeneficiario({
         (!Number.isInteger(Number(dependenteValue)) ||
           Number(dependenteValue) <= 0))
     ) {
-      setErrorMessage(
+      toast.error(
         "Informe IDs numéricos válidos para associado, plano e dependente.",
       );
       return;
@@ -167,14 +276,19 @@ export function CadastrarBeneficiario({
     setIsSaving(true);
     try {
       await cadastrarBeneficiario(beneficiario);
-      setSuccessMessage("Beneficiário cadastrado com sucesso.");
-      event.currentTarget.reset();
+      if (tipoBeneficiario === "titular") {
+        setAssociados((current) =>
+          current.filter((associado) => associado.id !== associadoId),
+        );
+      }
+      toast.success("Beneficiário cadastrado com sucesso.");
+      formElement.reset();
       setSelectedAssociado(null);
       setSelectedDependenteId("");
       setSearchTerm("");
       onSaved?.();
     } catch (error) {
-      setErrorMessage(
+      toast.error(
         error instanceof Error
           ? `Não foi possível cadastrar o beneficiário: ${error.message}`
           : "Não foi possível cadastrar o beneficiário.",
@@ -200,17 +314,34 @@ export function CadastrarBeneficiario({
           <h2 className="mb-6 border-b-2 border-gray-100 pb-2 text-2xl font-bold">
             Dados do beneficiário
           </h2>
-          {(associadosError || dependentesError || planosError) && (
-            <p
-              role="alert"
-              className="mb-4 grid gap-1 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"
-            >
-              {associadosError && <span>{associadosError}</span>}
-              {dependentesError && <span>{dependentesError}</span>}
-              {planosError && <span>{planosError}</span>}
-            </p>
-          )}
-
+          <fieldset className="mb-6 grid gap-2">
+            <legend className="mb-2 text-sm font-medium text-(--text)">
+              Tipo de beneficiário
+            </legend>
+            <div className="flex flex-wrap gap-3">
+              {tiposBeneficiario.map((tipo) => (
+                <label
+                  key={tipo.value}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-(--bg) px-4 py-2 text-sm text-(--text) ring-1 ring-(--border)"
+                >
+                  <input
+                    type="radio"
+                    name="tipoBeneficiario"
+                    value={tipo.value}
+                    checked={tipoBeneficiario === tipo.value}
+                    onChange={() => {
+                      setTipoBeneficiario(tipo.value);
+                      setSelectedAssociado(null);
+                      setSelectedDependenteId("");
+                      setSearchTerm("");
+                    }}
+                    className="accent-(--surface)"
+                  />
+                  {tipo.label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
             <div className="relative grid gap-2 text-sm font-medium text-(--text)">
               <label htmlFor="associado-search">Pesquisar associado</label>
@@ -218,7 +349,11 @@ export function CadastrarBeneficiario({
                 id="associado-search"
                 type="search"
                 autoComplete="off"
-                placeholder="Digite o nome do associado"
+                placeholder={
+                  isLoadingAssociados
+                    ? "Carregando associados..."
+                    : "Digite o nome do associado"
+                }
                 value={selectedAssociado?.nome ?? searchTerm}
                 onChange={(event) => {
                   setSelectedAssociado(null);
@@ -233,6 +368,25 @@ export function CadastrarBeneficiario({
                 }
                 aria-controls="associados-search-results"
               />
+              {isLoadingAssociados && (
+                <span className="text-xs text-(--muted)" role="status">
+                  Carregando associados elegíveis...
+                </span>
+              )}
+              {tipoBeneficiario === "titular" &&
+                !isLoadingAssociados &&
+                associados.length === 0 && (
+                  <span className="text-xs text-(--muted)">
+                    Todos os associados ativos já possuem plano titular cadastrado.
+                  </span>
+                )}
+              {tipoBeneficiario === "dependente" &&
+                !isLoadingAssociados &&
+                associados.length === 0 && (
+                  <span className="text-xs text-(--muted)">
+                    Nenhum associado disponível para cadastrar dependente.
+                  </span>
+                )}
               {!selectedAssociado && searchTerm.trim() && (
                 <ul
                   id="associados-search-results"
@@ -265,11 +419,6 @@ export function CadastrarBeneficiario({
                   )}
                 </ul>
               )}
-              {associadosError && (
-                <span className="text-xs text-(--muted)">
-                  A pesquisa depende da rota GET /associado/listar.
-                </span>
-              )}
               {selectedAssociado && (
                 <button
                   type="button"
@@ -293,7 +442,11 @@ export function CadastrarBeneficiario({
                 disabled={isLoadingPlanos || planos.length === 0}
               >
                 <option value="" disabled>
-                  {isLoadingPlanos ? "Carregando planos..." : "Selecione o plano"}
+                  {isLoadingPlanos
+                    ? "Carregando planos..."
+                    : planos.length === 0
+                      ? "Nenhum plano disponível"
+                      : "Selecione o plano"}
                 </option>
                 {planos.map((plano) => (
                   <option key={plano.id} value={plano.id}>
@@ -301,37 +454,40 @@ export function CadastrarBeneficiario({
                   </option>
                 ))}
               </select>
-              {planosError && (
+              {!isLoadingPlanos && planos.length === 0 && (
                 <span className="text-xs text-(--muted)">
-                  Não foi possível carregar a lista de planos.
+                  Nenhum plano ativo disponível.
                 </span>
               )}
             </label>
-            <label className="grid gap-2 text-sm font-medium text-(--text)">
-              Dependente
-              <select
-                name="dependenteId"
-                value={selectedDependenteId}
-                onChange={(event) => setSelectedDependenteId(event.target.value)}
-                className={inputClass}
-                disabled={!selectedAssociado || isLoadingDependentes || dependentes.length === 0}
-              >
-                <option value="">
-                  {!selectedAssociado
-                    ? "Selecione um associado primeiro"
-                    : isLoadingDependentes
-                      ? "Carregando dependentes..."
-                      : dependentes.length === 0
-                        ? "Nenhum dependente cadastrado"
-                        : "Selecione um dependente (opcional)"}
-                </option>
-                {dependentes.map((dependente) => (
-                  <option key={dependente.id} value={dependente.id}>
-                    {dependente.nome}
+            {tipoBeneficiario === "dependente" && (
+              <label className="grid gap-2 text-sm font-medium text-(--text)">
+                Dependente
+                <select
+                  name="dependenteId"
+                  required
+                  value={selectedDependenteId}
+                  onChange={(event) => setSelectedDependenteId(event.target.value)}
+                  className={inputClass}
+                  disabled={!selectedAssociado || isLoadingDependentes || dependentes.length === 0}
+                >
+                  <option value="">
+                    {!selectedAssociado
+                      ? "Selecione um associado primeiro"
+                      : isLoadingDependentes
+                        ? "Carregando dependentes..."
+                        : dependentes.length === 0
+                          ? "Nenhum dependente cadastrado"
+                          : "Selecione um dependente"}
                   </option>
-                ))}
-              </select>
-            </label>
+                  {dependentes.map((dependente) => (
+                    <option key={dependente.id} value={dependente.id}>
+                      {dependente.nome}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="grid gap-2 text-sm font-medium text-(--text)">
               Data de início
               <input
@@ -348,28 +504,30 @@ export function CadastrarBeneficiario({
                 name="dataNasc"
                 type="date"
                 required
+                readOnly
+                value={dataNascInput}
                 className={inputClass}
               />
+              {isLoadingDataNascAssociado && (
+                <span className="text-xs text-(--muted)" role="status">
+                  Carregando data de nascimento do associado...
+                </span>
+              )}
+              {!dataNascInput && (
+                <span className="text-xs text-(--muted)">
+                  Selecione o associado ou dependente para preencher a data
+                  automaticamente.
+                </span>
+              )}
             </label>
             <p className="self-end pb-3 text-sm text-(--muted)">
-              Sem dependente selecionado, o beneficiário será cadastrado como
-              titular.
+              {tipoBeneficiario === "titular"
+                ? "O associado selecionado será cadastrado como titular do plano."
+                : "Selecione um associado que já possua plano e um de seus dependentes."}
             </p>
           </div>
         </section>
 
-        {(errorMessage || successMessage) && (
-          <p
-            role={errorMessage ? "alert" : "status"}
-            className={`rounded-lg p-3 text-sm ${
-              errorMessage
-                ? "bg-red-50 text-red-800"
-                : "bg-green-50 text-green-800"
-            }`}
-          >
-            {errorMessage || successMessage}
-          </p>
-        )}
         <div className="flex justify-end gap-3">
           {onCancel && (
             <button
@@ -382,7 +540,11 @@ export function CadastrarBeneficiario({
           )}
           <button
             type="submit"
-            disabled={isSaving}
+            disabled={
+              isSaving ||
+              isLoadingAssociados ||
+              (tipoBeneficiario === "titular" && associados.length === 0)
+            }
             className="rounded-full bg-(--surface) px-5 py-2 text-sm font-semibold text-(--text) ring-1 ring-(--border) hover:bg-(--bg-second-2) disabled:cursor-wait disabled:opacity-60"
           >
             {isSaving ? "Salvando..." : "Cadastrar beneficiário"}

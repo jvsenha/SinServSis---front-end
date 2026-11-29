@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { listarDependentes } from "../../services/dependentes";
 import type { Dependente } from "../../services/dependentes";
+import { toast } from "react-toastify";
 
 type ListarDepProps = {
   onRequestCreate?: () => void;
@@ -79,20 +80,15 @@ export function ListarDep({ onRequestCreate, onEdit }: ListarDepProps) {
     descending: boolean;
   }>({ column: "nome", descending: false });
   const [details, setDetails] = useState<Dependente | null>(null);
-  const [errorMessage, setErrorMessage] = useState("");
   const [isLoading, setIsLoading] = useState(true);
-  const [showingExamples, setShowingExamples] = useState(false);
 
   const atualizarLista = async () => {
-    setErrorMessage("");
     setIsLoading(true);
     try {
       setDependentes(await listarDependentes());
-      setShowingExamples(false);
     } catch (error) {
       setDependentes(demoDependentes);
-      setShowingExamples(true);
-      setErrorMessage(
+      toast.error(
         error instanceof Error
           ? `Não foi possível carregar os dependentes da API: ${error.message}. Exibindo exemplos para testar a listagem.`
           : "Não foi possível carregar os dependentes da API.",
@@ -215,17 +211,6 @@ export function ListarDep({ onRequestCreate, onEdit }: ListarDepProps) {
           </div>
         </header>
 
-        {errorMessage && (
-          <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">
-            {errorMessage}
-          </p>
-        )}
-        {showingExamples && (
-          <p className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-            Exemplos de demonstração para testar pesquisa, filtros, detalhes e
-            navegação. Não são dados persistidos na API.
-          </p>
-        )}
         <p className="mb-3 text-xs text-(--muted)">
           A alteração de status e a exclusão ainda não estão disponíveis: as
           respectivas rotas não foram informadas pelo backend.

@@ -8,6 +8,7 @@ import {
 import type { FormEvent } from "react";
 import type { Associado, AssociadoStatus } from "./associadosData";
 import { alterarStatus, listarAssociados } from "../../services/associados";
+import { toast } from "react-toastify";
 import {
   ArrowDown,
   ArrowUp,
@@ -107,7 +108,6 @@ export function ListarAssoc({
   const [detailsAssociado, setDetailsAssociado] = useState<Associado | null>(
     null,
   );
-  const [errorMessage, setErrorMessage] = useState("");
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -174,7 +174,6 @@ export function ListarAssoc({
       onRequestCreate();
       return;
     }
-    setErrorMessage("");
     setEditingAssociado(null);
     setIsAdding(true);
   };
@@ -244,7 +243,6 @@ export function ListarAssoc({
   };
 
   const atualizarLista = useCallback(async () => {
-    setErrorMessage("");
     setIsLoading(true);
     try {
       if (onRefresh) {
@@ -254,7 +252,7 @@ export function ListarAssoc({
         setAssociados(await listarAssociados());
       }
     } catch (error) {
-      setErrorMessage(
+      toast.error(
         error instanceof Error
           ? error.message
           : "Não foi possível atualizar a lista. Tente novamente.",
@@ -274,7 +272,6 @@ export function ListarAssoc({
       ? "STATUS_ATIVO"
       : "STATUS_INATIVO";
     const statusAnterior = associado.status;
-    setErrorMessage("");
     setAssociados((current) =>
       current.map((item) =>
         item.id === associado.id ? { ...item, status: novoStatus } : item,
@@ -282,13 +279,16 @@ export function ListarAssoc({
     );
     try {
       await alterarStatus(associado.id, novoStatus);
+      toast.success(
+        `Associado ${ativo ? "ativado" : "inativado"} com sucesso.`,
+      );
     } catch {
       setAssociados((current) =>
         current.map((item) =>
           item.id === associado.id ? { ...item, status: statusAnterior } : item,
         ),
       );
-      setErrorMessage("Não foi possível alterar o status do associado.");
+      toast.error("Não foi possível alterar o status do associado.");
     }
   };
 
@@ -309,7 +309,6 @@ export function ListarAssoc({
     };
 
     setIsSaving(true);
-    setErrorMessage("");
     try {
       if (editingAssociado) {
         const associadoAtualizado = { ...editingAssociado, ...associadoForm };
@@ -329,8 +328,13 @@ export function ListarAssoc({
       }
       setIsAdding(false);
       setEditingAssociado(null);
+      toast.success(
+        editingAssociado
+          ? "Associado alterado com sucesso."
+          : "Associado cadastrado com sucesso.",
+      );
     } catch {
-      setErrorMessage("Não foi possível salvar. Confira os dados e tente novamente.");
+      toast.error("Não foi possível salvar. Confira os dados e tente novamente.");
     } finally {
       setIsSaving(false);
     }
@@ -483,15 +487,6 @@ export function ListarAssoc({
             </button>
           </div>
         </div>
-
-        {errorMessage && (
-          <p
-            role="alert"
-            className="mb-4 rounded-lg border border-red-700 bg-red-50 px-4 py-2 text-sm text-red-800"
-          >
-            {errorMessage}
-          </p>
-        )}
 
         <div className="mb-2 text-sm text-(--muted)" aria-live="polite">
           {isLoading
@@ -649,7 +644,6 @@ export function ListarAssoc({
                           aria-label={`Editar ${associado.nome}`}
                           className={iconButtonClass}
                           onClick={() => {
-                            setErrorMessage("");
                             if (onEdit) {
                               void onEdit(associado);
                               return;
@@ -735,7 +729,6 @@ export function ListarAssoc({
                 onClick={() => {
                   setIsAdding(false);
                   setEditingAssociado(null);
-                  setErrorMessage("");
                 }}
               >
                 <X size={18} />
@@ -777,11 +770,6 @@ export function ListarAssoc({
                 />
                 Associado ativo
               </label>
-              {errorMessage && (
-                <p role="alert" className="text-sm text-red-800 sm:col-span-2">
-                  {errorMessage}
-                </p>
-              )}
               <div className="flex justify-end gap-2 sm:col-span-2">
                 <button
                   type="button"

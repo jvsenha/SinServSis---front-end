@@ -1,348 +1,377 @@
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
-import { Check, FileText, Loader2, Search } from "lucide-react";
-import { demoAssociados } from "./associadosData";
+import { RefreshCw, Trash2 } from "lucide-react";
+import { AssociadoSearchSelect } from "../../components/AssociadoSearchSelect";
+import type { AssociadoOption } from "../../services/beneficiarios";
+import {
+  cadastrarFicha,
+  deletarFicha,
+  listarFichas,
+} from "../../services/fichas";
+import type { FichaResponse } from "../../services/fichas";
+import { toast } from "react-toastify";
 
-export type AssociadoBusca = {
-  id: number | string;
-  nome: string;
-  email?: string;
-  matricula?: string;
-  cpf?: string;
-  cargo?: string;
-  localDeTrabalho?: string;
-};
-export type FichaRequest = {
-  associadoId: AssociadoBusca["id"];
-  mesReferencia: string;
-};
-
-export type SearchAssociados = (termo: string) => Promise<AssociadoBusca[]>;
-
-type FichasAssocProps = {
-  onSearch?: SearchAssociados;
-  onGenerateFicha?: (ficha: FichaRequest) => void | Promise<void>;
-};
+type HistoricoModo = "geral" | "mes" | "associado" | "associado-mes";
 
 const inputClass =
-  "h-12 w-full rounded-lg border-[1.5px] border-black bg-white px-4 text-base text-black shadow-[2.5px_3px_0_#000] outline-none transition-shadow duration-[250ms] placeholder:text-gray-500 focus:shadow-[5.5px_7px_0_#000]";
+  "h-12 w-full rounded-lg border-[1.5px] border-black bg-white px-4 text-gray-900 shadow-[2.5px_3px_0_#000] outline-none transition-shadow focus:shadow-[5.5px_7px_0_#000]";
+const buttonClass =
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-(--surface) px-5 py-2 text-sm font-semibold text-(--text) ring-1 ring-(--border) transition-colors hover:bg-(--bg-second-2) disabled:cursor-wait disabled:opacity-60";
 
-function getReferenceMonths() {
-  const today = new Date();
-  return [0, 1].map((offset) => {
-    const date = new Date(today.getFullYear(), today.getMonth() + offset, 1);
-    return {
-      value: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`,
-      label: date.toLocaleDateString("pt-BR", {
-        month: "long",
-        year: "numeric",
-      }),
-    };
-  });
+function currentMonth() {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
 
-export function FichasAssoc({
-  onSearch,
-  onGenerateFicha,
-}: FichasAssocProps) {
-  const [searchTerm, setSearchTerm] = useState("");
-  const [associadosEncontrados, setAssociadosEncontrados] = useState<
-    AssociadoBusca[]
-  >([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [searchError, setSearchError] = useState("");
-  const [selectedAssociadoId, setSelectedAssociadoId] = useState<
-    AssociadoBusca["id"] | null
-  >(null);
-  const [hasSearched, setHasSearched] = useState(false);
-  const searchRequestId = useRef(0);
-  const referenceMonths = useMemo(getReferenceMonths, []);
-  const [mesReferencia, setMesReferencia] = useState(
-    () => referenceMonths[0].value,
+function formatMonth(value: string) {
+  const match = value.match(/^(\d{4})-(\d{2})/);
+  return match ? `${match[2]}/${match[1]}` : value;
+}
+
+function formatDate(value: string) {
+  const isoMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) return `${isoMatch[3]}/${isoMatch[2]}/${isoMatch[1]}`;
+  const brMatch = value.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  return brMatch ? value : value || "Não informada";
+}
+
+export function FichasAssoc() {
+  const [formAssociado, setFormAssociado] =
+    useState<AssociadoOption | null>(null);
+  const [formSelectorKey, setFormSelectorKey] = useState(0);
+  const [mesReferente, setMesReferente] = useState(currentMonth);
+  const [descricao, setDescricao] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+
+  const [modo, setModo] = useState<HistoricoModo>("geral");
+  const [filtroMes, setFiltroMes] = useState(currentMonth);
+  const [filtroAssociado, setFiltroAssociado] =
+    useState<AssociadoOption | null>(null);
+  const [filtroSelectorKey, setFiltroSelectorKey] = useState(0);
+  const [fichas, setFichas] = useState<FichaResponse[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+
+  const showMonth = modo === "mes" || modo === "associado-mes";
+  const showAssociado = modo === "associado" || modo === "associado-mes";
+
+  const formAssociateSelect = useCallback(
+    (associado: AssociadoOption | null) => setFormAssociado(associado),
+    [],
   );
-  const [feedback, setFeedback] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const associadoSelecionado = associadosEncontrados.find(
-    (associado) => associado.id === selectedAssociadoId,
+  const filterAssociateSelect = useCallback(
+    (associado: AssociadoOption | null) => setFiltroAssociado(associado),
+    [],
   );
 
-  const pesquisarAssociados = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const termo = searchTerm.trim();
-    searchRequestId.current += 1;
-    setAssociadosEncontrados([]);
-    setSelectedAssociadoId(null);
-    setHasSearched(true);
-    setSearchError("");
-    setFeedback("");
-
-    if (!termo) {
-      setSearchError("Digite o nome de um associado para pesquisar.");
-      return;
-    }
-
-    const requestId = searchRequestId.current;
-    if (!onSearch) {
-      const termoNormalizado = termo.toLocaleLowerCase("pt-BR");
-      const resultados = demoAssociados.filter((associado) =>
-        associado.nome.toLocaleLowerCase("pt-BR").includes(termoNormalizado),
-      );
-      setAssociadosEncontrados(resultados);
+  const atualizarHistorico = useCallback(async () => {
+    if (showAssociado && !filtroAssociado) {
+      setFichas([]);
+      setIsLoading(false);
       return;
     }
 
     setIsLoading(true);
     try {
-      const resultados = await onSearch(termo);
-      if (requestId === searchRequestId.current) {
-        setAssociadosEncontrados(resultados);
-      }
-    } catch {
-      if (requestId === searchRequestId.current) {
-        setSearchError("Não foi possível pesquisar associados. Tente novamente.");
-      }
+      const resultado = await listarFichas({
+        ...(showAssociado && filtroAssociado
+          ? { idAssociado: filtroAssociado.id }
+          : {}),
+        ...(showMonth && filtroMes ? { mes: filtroMes } : {}),
+      });
+      setFichas(resultado);
+    } catch (error) {
+      setFichas([]);
+      toast.error(
+        error instanceof Error
+          ? `Não foi possível carregar o histórico: ${error.message}`
+          : "Não foi possível carregar o histórico de fichas.",
+      );
     } finally {
-      if (requestId === searchRequestId.current) setIsLoading(false);
+      setIsLoading(false);
     }
-  };
+  }, [filtroAssociado, filtroMes, showAssociado, showMonth]);
 
-  const gerarFicha = async () => {
-    if (!associadoSelecionado) {
-      setFeedback("Pesquise e selecione um associado para continuar.");
+  useEffect(() => {
+    void atualizarHistorico();
+  }, [atualizarHistorico, refreshVersion]);
+
+  const totalFichas = useMemo(() => fichas.length, [fichas]);
+
+  const registrarFicha = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const descricaoLimpa = descricao.trim();
+    if (!formAssociado) {
+      toast.error("Selecione um associado para registrar a ficha.");
+      return;
+    }
+    if (!mesReferente) {
+      toast.error("Informe o mês referente.");
+      return;
+    }
+    if (!descricaoLimpa) {
+      toast.error("Informe a descrição da retirada.");
       return;
     }
 
-    setIsSubmitting(true);
-    setFeedback("");
+    setIsSaving(true);
     try {
-      await onGenerateFicha?.({
-        associadoId: associadoSelecionado.id,
-        mesReferencia,
+      await cadastrarFicha({
+        idAssociado: formAssociado.id,
+        mesReferente,
+        descricao: descricaoLimpa,
       });
-      const mesLabel = referenceMonths.find(
-        (month) => month.value === mesReferencia,
-      )?.label;
-      setFeedback(
-        onGenerateFicha
-          ? `Ficha de ${associadoSelecionado.nome} preparada para ${mesLabel}.`
-          : "Associado e mês selecionados. Conecte a ação de geração à API para criar a ficha.",
+      toast.success("Ficha registrada com sucesso.");
+      setFormAssociado(null);
+      setFormSelectorKey((key) => key + 1);
+      setMesReferente(currentMonth());
+      setDescricao("");
+      setRefreshVersion((version) => version + 1);
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? `Não foi possível registrar a ficha: ${error.message}`
+          : "Não foi possível registrar a ficha.",
       );
-    } catch {
-      setFeedback("Não foi possível gerar a ficha. Tente novamente.");
     } finally {
-      setIsSubmitting(false);
+      setIsSaving(false);
     }
+  };
+
+  const removerFicha = async (ficha: FichaResponse) => {
+    if (!window.confirm(`Deseja excluir a ficha #${ficha.id}?`)) return;
+    setDeletingId(ficha.id);
+    try {
+      await deletarFicha(ficha.id);
+      setFichas((current) => current.filter((item) => item.id !== ficha.id));
+      toast.success("Ficha excluída com sucesso.");
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? `Não foi possível excluir a ficha: ${error.message}`
+          : "Não foi possível excluir a ficha.",
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const limparFiltros = () => {
+    setModo("geral");
+    setFiltroMes(currentMonth());
+    setFiltroAssociado(null);
+    setFiltroSelectorKey((key) => key + 1);
   };
 
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-6 font-sans">
-      <div className="rounded-[2rem] border border-(--border) bg-(--bg-second) p-6 shadow-sm">
-        <header className="mb-6">
-          <h1 className="text-3xl font-bold text-(--text)">Fichas de associados</h1>
-          <p className="mt-2 text-sm text-(--muted)">
-            Pesquise um associado e selecione o mês de referência da ficha.
-          </p>
-        </header>
+      <header className="mb-6">
+        <h1 className="text-3xl font-bold text-(--text)">
+          Fichas e histórico de retiradas
+        </h1>
+        <p className="mt-2 text-sm text-(--muted)">
+          Registre retiradas e consulte o histórico de fichas dos associados.
+        </p>
+      </header>
 
+      <section className="mb-6 rounded-[2rem] border border-(--border) bg-white p-6 shadow-sm">
+        <h2 className="mb-5 text-xl font-bold text-(--text)">
+          Registrar nova ficha
+        </h2>
         <form
-          onSubmit={pesquisarAssociados}
-          className="mb-6 grid gap-5 rounded-xl border-[1.5px] border-black bg-white p-5 shadow-[4px_4px_0_rgba(0,0,0,0.1)] md:grid-cols-2"
+          onSubmit={registrarFicha}
+          className="grid gap-5 md:grid-cols-2"
         >
-          <label className="grid gap-2 text-sm text-(--text)">
-            Pesquisar associado pelo nome
-            <div className="relative">
-              <Search
-                size={17}
-                aria-hidden="true"
-                className="absolute left-4 top-1/2 -translate-y-1/2 text-(--muted)"
-              />
-              <input
-                type="search"
-                value={searchTerm}
-                onChange={(event) => {
-                  searchRequestId.current += 1;
-                  setSearchTerm(event.target.value);
-                  setAssociadosEncontrados([]);
-                  setIsLoading(false);
-                  setSelectedAssociadoId(null);
-                  setHasSearched(false);
-                  setFeedback("");
-                  setSearchError("");
-                }}
-                placeholder="Digite o nome do associado"
-                aria-label="Pesquisar associado pelo nome"
-                className={`${inputClass} pl-11`}
-              />
-            </div>
-          </label>
-
-          <label className="grid gap-2 text-sm text-(--text)">
-            Mês de referência
-            <select
-              value={mesReferencia}
-              onChange={(event) => {
-                setMesReferencia(event.target.value);
-                setFeedback("");
-              }}
+          <div className="md:col-span-2">
+            <AssociadoSearchSelect
+              key={formSelectorKey}
+              id="ficha-associado"
+              label="Associado"
+              onSelect={formAssociateSelect}
+            />
+          </div>
+          <label className="grid gap-2 text-sm font-medium text-(--text)">
+            Mês referente
+            <input
+              type="month"
+              required
+              value={mesReferente}
+              onChange={(event) => setMesReferente(event.target.value)}
               className={inputClass}
-            >
-              {referenceMonths.map((month) => (
-                <option key={month.value} value={month.value}>
-                  {month.label}
-                </option>
-              ))}
-            </select>
-            <span className="text-xs text-(--muted)">
-              Disponível apenas para o mês atual e o próximo.
-            </span>
+            />
           </label>
-
+          <label className="grid gap-2 text-sm font-medium text-(--text) md:col-span-2">
+            Descrição
+            <textarea
+              required
+              rows={3}
+              value={descricao}
+              onChange={(event) => setDescricao(event.target.value)}
+              placeholder="Ex.: Retirada para atividade"
+              className="w-full rounded-lg border-[1.5px] border-black bg-white px-4 py-3 text-gray-900 shadow-[2.5px_3px_0_#000] outline-none transition-shadow focus:shadow-[5.5px_7px_0_#000]"
+            />
+          </label>
           <div className="flex justify-end md:col-span-2">
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border-[1.5px] border-black bg-(--bg-second-2) px-7 py-3 text-base font-bold text-black shadow-[4px_4px_0_#000] transition-transform hover:-translate-y-0.5 active:translate-y-0 disabled:cursor-wait disabled:opacity-60"
-            >
-              {isLoading ? (
-                <Loader2 size={18} className="animate-spin" aria-hidden="true" />
-              ) : (
-                <Search size={18} aria-hidden="true" />
-              )}
-              {isLoading ? "Pesquisando..." : "Pesquisar"}
+            <button type="submit" disabled={isSaving} className={buttonClass}>
+              {isSaving ? "Salvando..." : "Registrar ficha"}
             </button>
           </div>
         </form>
+      </section>
 
-        {hasSearched && !isLoading && !searchError && (
-          <p className="mb-2 text-sm text-(--muted)" aria-live="polite">
-            {associadosEncontrados.length} associado(s) encontrado(s)
-          </p>
-        )}
+      <section className="rounded-[2rem] border border-(--border) bg-white p-6 shadow-sm">
+        <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-bold text-(--text)">
+              Histórico de retiradas
+            </h2>
+            <p className="mt-1 text-sm text-(--muted)">
+              {totalFichas} ficha(s) encontrada(s)
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRefreshVersion((version) => version + 1)}
+            disabled={isLoading}
+            className={buttonClass}
+            aria-label="Atualizar histórico"
+          >
+            <RefreshCw
+              size={16}
+              className={isLoading ? "animate-spin" : undefined}
+            />
+            Atualizar
+          </button>
+        </header>
+
+        <div className="mb-5 grid gap-4 md:grid-cols-2">
+          <label className="grid gap-2 text-sm font-medium text-(--text)">
+            Visualização
+            <select
+              value={modo}
+              onChange={(event) => setModo(event.target.value as HistoricoModo)}
+              className={inputClass}
+            >
+              <option value="geral">Histórico Geral</option>
+              <option value="mes">Por Mês</option>
+              <option value="associado">Por Associado</option>
+              <option value="associado-mes">Associado + Mês</option>
+            </select>
+          </label>
+          {showMonth && (
+            <label className="grid gap-2 text-sm font-medium text-(--text)">
+              Mês referente
+              <input
+                type="month"
+                value={filtroMes}
+                onChange={(event) => setFiltroMes(event.target.value)}
+                className={inputClass}
+              />
+            </label>
+          )}
+          {showAssociado && (
+            <div className="md:col-span-2">
+              <AssociadoSearchSelect
+                key={filtroSelectorKey}
+                id="filtro-ficha-associado"
+                label="Filtrar por associado"
+                required={false}
+                onSelect={filterAssociateSelect}
+              />
+            </div>
+          )}
+          <div className="flex items-end justify-end md:col-span-2">
+            <button
+              type="button"
+              onClick={limparFiltros}
+              disabled={modo === "geral" && !filtroAssociado}
+              className="rounded-full px-5 py-2 text-sm font-medium text-(--text) ring-1 ring-(--border) transition-colors hover:bg-(--bg-second) disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Limpar filtros
+            </button>
+          </div>
+        </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] border-separate border-spacing-y-2 text-left text-sm">
-            <thead>
-              <tr className="text-(--muted)">
-                <th scope="col" className="px-4 pb-3 font-medium">
-                  Associado
-                </th>
-                <th scope="col" className="px-4 pb-3 font-medium">
-                  Matrícula
-                </th>
-                <th scope="col" className="px-4 pb-3 font-medium">
-                  Cargo
-                </th>
-                <th scope="col" className="px-4 pb-3 font-medium">
-                  Local de trabalho
-                </th>
-                <th scope="col" className="px-4 pb-3 text-center font-medium">
-                  Seleção
-                </th>
+          <table className="w-full min-w-[900px] border-separate border-spacing-y-2 text-left text-sm">
+            <thead className="text-(--muted)">
+              <tr>
+                {["ID", "Associado", "Mês Referente", "Data de Retirada", "Descrição", "Ações"].map(
+                  (heading) => (
+                    <th
+                      key={heading}
+                      scope="col"
+                      className="px-4 pb-3 font-medium"
+                    >
+                      {heading}
+                    </th>
+                  ),
+                )}
               </tr>
             </thead>
             <tbody>
-              {associadosEncontrados.map((associado) => {
-                const selecionado = associado.id === selectedAssociadoId;
-                return (
-                  <tr
-                    key={associado.id}
-                    className={`text-(--text) transition-colors ${
-                      selecionado
-                        ? "bg-(--surface)"
-                        : "bg-white hover:bg-(--bg-second-2)"
-                    }`}
-                  >
-                    <td className="rounded-l-xl px-4 py-4">
-                      <div className="font-semibold">{associado.nome}</div>
-                      <div className="text-xs text-(--muted)">
-                        {associado.email ||
-                          associado.cpf ||
-                          "Sem contacto cadastrado"}
-                      </div>
-                    </td>
-                    <td className="px-4 py-4">{associado.matricula || "N/A"}</td>
-                    <td className="px-4 py-4">{associado.cargo || "N/A"}</td>
-                    <td className="px-4 py-4">
-                      {associado.localDeTrabalho || "N/A"}
-                    </td>
-                    <td className="rounded-r-xl px-4 py-4 text-center">
-                      <button
-                        type="button"
-                        aria-pressed={selecionado}
-                        onClick={() => {
-                          setSelectedAssociadoId(associado.id);
-                          setFeedback("");
-                        }}
-                        className={`inline-flex items-center gap-2 rounded-full border border-(--border) px-4 py-2 text-sm font-semibold transition-colors ${
-                          selecionado
-                            ? "bg-(--surface) text-(--text)"
-                            : "bg-(--bg) text-(--text) hover:bg-(--bg-second)"
-                        }`}
-                      >
-                        {selecionado && <Check size={15} aria-hidden="true" />}
-                        {selecionado ? "Selecionado" : "Selecionar"}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-              {associadosEncontrados.length === 0 && (
+              {isLoading
+                ? Array.from({ length: 4 }, (_, index) => (
+                    <tr key={`skeleton-${index}`}>
+                      {Array.from({ length: 6 }, (_, cellIndex) => (
+                        <td key={cellIndex} className="px-4 py-4">
+                          <span className="block h-5 animate-pulse rounded bg-(--bg-second)" />
+                        </td>
+                      ))}
+                    </tr>
+                  ))
+                : fichas.map((ficha) => (
+                    <tr
+                      key={ficha.id}
+                      className="bg-white text-(--text) transition-colors hover:bg-(--bg-second-2)"
+                    >
+                      <td className="rounded-l-xl px-4 py-4">{ficha.id}</td>
+                      <td className="px-4 py-4">
+                        <span className="font-semibold">
+                          {ficha.nomeAssociado}
+                        </span>
+                        <span className="block text-xs text-(--muted)">
+                          #{ficha.idAssociado}
+                        </span>
+                      </td>
+                      <td className="px-4 py-4">
+                        {formatMonth(ficha.mesReferente)}
+                      </td>
+                      <td className="px-4 py-4">
+                        {formatDate(ficha.dataRetirada)}
+                      </td>
+                      <td className="max-w-sm whitespace-normal px-4 py-4">
+                        {ficha.descricao}
+                      </td>
+                      <td className="rounded-r-xl px-4 py-4">
+                        <button
+                          type="button"
+                          title="Excluir ficha"
+                          aria-label={`Excluir ficha ${ficha.id}`}
+                          disabled={deletingId === ficha.id}
+                          onClick={() => void removerFicha(ficha)}
+                          className="flex h-9 w-9 items-center justify-center rounded-full text-(--text) ring-1 ring-(--border) transition-colors hover:bg-(--bg-second) disabled:cursor-wait disabled:opacity-50"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+              {!isLoading && fichas.length === 0 && (
                 <tr>
                   <td
-                    colSpan={5}
-                    className="rounded-xl bg-white px-4 py-10 text-center text-(--muted)"
+                    colSpan={6}
+                    className="rounded-xl bg-(--bg) px-4 py-12 text-center text-(--muted)"
                   >
-                    {isLoading ? (
-                      <span className="inline-flex items-center gap-2">
-                        <Loader2 size={16} className="animate-spin" />
-                        Pesquisando associados...
-                      </span>
-                    ) : searchError ? (
-                      <span role="alert">{searchError}</span>
-                    ) : hasSearched ? (
-                      "Nenhum associado encontrado para essa pesquisa."
-                    ) : (
-                      "Digite o nome e clique em Pesquisar para buscar associados."
-                    )}
+                    Nenhuma ficha encontrada para os filtros selecionados
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
-
-        {feedback && (
-          <p
-            role="status"
-            className={`mt-5 rounded-lg border px-4 py-3 text-sm ${
-              feedback.startsWith("Não foi") ||
-              feedback.startsWith("Pesquise")
-                ? "border-red-700 bg-red-50 text-red-800"
-                : "border-(--border) bg-(--bg) text-(--text)"
-            }`}
-          >
-            {feedback}
-          </p>
-        )}
-
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
-          <p className="text-sm text-(--muted)">
-            {associadoSelecionado
-              ? `Selecionado: ${associadoSelecionado.nome}`
-              : "Selecione um associado na lista para continuar."}
-          </p>
-          <button
-            type="button"
-            onClick={gerarFicha}
-            disabled={!associadoSelecionado || isSubmitting}
-            className="inline-flex items-center justify-center gap-2 rounded-xl border-[1.5px] border-black bg-(--bg-second-2) px-8 py-3 text-base font-bold text-black shadow-[4px_4px_0_#000] transition-transform hover:-translate-y-1 active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <FileText size={18} aria-hidden="true" />
-            {isSubmitting ? "A preparar..." : "Gerar ficha"}
-          </button>
-        </div>
-      </div>
+      </section>
     </main>
   );
 }

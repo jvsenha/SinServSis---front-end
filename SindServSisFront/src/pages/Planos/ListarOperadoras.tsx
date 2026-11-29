@@ -4,12 +4,20 @@ import {
   ArrowUp,
   ChevronsUpDown,
   Download,
+  Eye,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
+  X,
 } from "lucide-react";
 import type { OperadoraFormData } from "./CadastroOperadora";
-import { listarOperadoras as buscarOperadoras } from "../../services/catalogos";
+import {
+  buscarOperadora,
+  listarOperadoras as buscarOperadoras,
+  type OperadoraDetalhe,
+} from "../../services/catalogos";
+import { toast } from "react-toastify";
 
 export type Operadora = OperadoraFormData & {
   id: number | string;
@@ -20,10 +28,7 @@ type ListarOperadorasProps = {
   operadoras?: Operadora[];
   onRequestCreate?: () => void;
   onRefresh?: () => void | Operadora[] | Promise<void | Operadora[]>;
-  onToggleStatus?: (
-    id: Operadora["id"],
-    ativo: boolean,
-  ) => void | Promise<void>;
+  onEdit?: (operadora: Operadora) => void;
 };
 
 type SortColumn = keyof OperadoraFormData;
@@ -48,7 +53,7 @@ export function ListarOperadoras({
   operadoras: operadorasExternas,
   onRequestCreate,
   onRefresh,
-  onToggleStatus,
+  onEdit,
 }: ListarOperadorasProps) {
   const [operadoras, setOperadoras] = useState<Operadora[]>(
     () => operadorasExternas ?? [],
@@ -58,10 +63,11 @@ export function ListarOperadoras({
     column: SortColumn;
     descending: boolean;
   }>({ column: "nome", descending: false });
-  const [errorMessage, setErrorMessage] = useState("");
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isLoading, setIsLoading] = useState(operadorasExternas === undefined);
-  const [updatingId, setUpdatingId] = useState<Operadora["id"] | null>(null);
+  const [operadoraDetalhe, setOperadoraDetalhe] =
+    useState<OperadoraDetalhe | null>(null);
+  const [isLoadingDetails, setIsLoadingDetails] = useState(false);
 
   useEffect(() => {
     if (operadorasExternas !== undefined) setOperadoras(operadorasExternas);
@@ -72,7 +78,7 @@ export function ListarOperadoras({
     void buscarOperadoras()
       .then(setOperadoras)
       .catch((error: unknown) => {
-        setErrorMessage(
+        toast.error(
           error instanceof Error
             ? error.message
             : "Não foi possível carregar as operadoras.",
@@ -116,7 +122,6 @@ export function ListarOperadoras({
   };
 
   const atualizarLista = async () => {
-    setErrorMessage("");
     setIsRefreshing(true);
     try {
       if (onRefresh) {
@@ -126,7 +131,7 @@ export function ListarOperadoras({
         setOperadoras(await buscarOperadoras());
       }
     } catch (error) {
-      setErrorMessage(
+      toast.error(
         error instanceof Error
           ? error.message
           : "Não foi possível atualizar a lista. Tente novamente.",
@@ -137,23 +142,19 @@ export function ListarOperadoras({
     }
   };
 
-  const alternarStatus = async (operadora: Operadora) => {
-    const novoStatus = operadora.ativo === false;
-    setErrorMessage("");
-    setUpdatingId(operadora.id);
+  const verDetalhes = async (operadora: Operadora) => {
+    setOperadoraDetalhe(null);
+    setIsLoadingDetails(true);
     try {
-      await onToggleStatus?.(operadora.id, novoStatus);
-      setOperadoras((atuais) =>
-        atuais.map((item) =>
-          item.id === operadora.id ? { ...item, ativo: novoStatus } : item,
-        ),
-      );
-    } catch {
-      setErrorMessage(
-        `Não foi possível ${novoStatus ? "ativar" : "desativar"} ${operadora.nome}. Tente novamente.`,
+      setOperadoraDetalhe(await buscarOperadora(operadora.id));
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível carregar os detalhes da operadora.",
       );
     } finally {
-      setUpdatingId(null);
+      setIsLoadingDetails(false);
     }
   };
 
@@ -243,15 +244,6 @@ export function ListarOperadoras({
           </div>
         </div>
 
-        {errorMessage && (
-          <p
-            role="alert"
-            className="mb-4 rounded-lg border border-red-700 bg-red-50 px-4 py-2 text-sm text-red-800"
-          >
-            {errorMessage}
-          </p>
-        )}
-
         <p className="mb-2 text-sm text-(--muted)" aria-live="polite">
           {isLoading
             ? "Carregando operadoras..."
@@ -340,27 +332,27 @@ export function ListarOperadoras({
                         {ativo ? "Ativa" : "Inativa"}
                       </span>
                     </td>
-                    <td className="rounded-r-xl px-4 py-4 text-center">
-                      <button
-                        type="button"
-                        title={
-                          ativo
-                            ? "Desativar operadora"
-                            : "Ativar operadora"
-                        }
-                        disabled={updatingId === id}
-                        aria-label={`${ativo ? "Desativar" : "Ativar"} operadora ${nome}`}
-                        className={iconButtonClass}
-                        onClick={() => alternarStatus(operadora)}
-                      >
-                        <RefreshCw
-                          size={14}
-                          className={
-                            updatingId === id ? "animate-spin" : ""
-                          }
-                          aria-hidden="true"
-                        />
-                      </button>
+                    <td className="rounded-r-xl px-4 py-4">
+                      <div className="flex justify-center gap-2">
+                        <button
+                          type="button"
+                          title={`Alterar ${nome}`}
+                          aria-label={`Alterar operadora ${nome}`}
+                          className={iconButtonClass}
+                          onClick={() => onEdit?.(operadora)}
+                        >
+                          <Pencil size={14} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          title={`Ver detalhes de ${nome}`}
+                          aria-label={`Ver detalhes da operadora ${nome}`}
+                          className={iconButtonClass}
+                          onClick={() => void verDetalhes(operadora)}
+                        >
+                          <Eye size={14} aria-hidden="true" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -381,6 +373,83 @@ export function ListarOperadoras({
           </table>
         </div>
       </div>
+      {(isLoadingDetails || operadoraDetalhe) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setOperadoraDetalhe(null);
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="operadora-detalhes-titulo"
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-(--border) bg-(--bg) p-6 shadow-xl"
+          >
+            <header className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <h2
+                  id="operadora-detalhes-titulo"
+                  className="text-xl font-bold text-(--text)"
+                >
+                  Detalhes da operadora
+                </h2>
+                {operadoraDetalhe && (
+                  <p className="mt-1 text-sm text-(--muted)">
+                    {operadoraDetalhe.nome}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                className={iconButtonClass}
+                aria-label="Fechar detalhes"
+                onClick={() => {
+                  setOperadoraDetalhe(null);
+                }}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </header>
+            {isLoadingDetails ? (
+              <p role="status" className="py-10 text-center text-(--muted)">
+                Carregando detalhes...
+              </p>
+            ) : operadoraDetalhe ? (
+              <dl className="grid gap-4 sm:grid-cols-2">
+                {[
+                  ["CNPJ", operadoraDetalhe.cnpj],
+                  ["Registro ANS", operadoraDetalhe.registroANS],
+                  ["Telefone", operadoraDetalhe.telefone],
+                  ["E-mail", operadoraDetalhe.email],
+                  ["Rua", operadoraDetalhe.endereco.rua],
+                  ["Número", operadoraDetalhe.endereco.numero],
+                  ["Complemento", operadoraDetalhe.endereco.complemento],
+                  ["Bairro", operadoraDetalhe.endereco.bairro],
+                  ["Cidade", operadoraDetalhe.endereco.cidade],
+                  ["Estado", operadoraDetalhe.endereco.estado],
+                  ["CEP", operadoraDetalhe.endereco.cep],
+                ].map(([label, value]) => (
+                  <div
+                    key={label}
+                    className="min-w-0 rounded-xl border border-(--border) bg-white p-3"
+                  >
+                    <dt className="text-xs font-medium uppercase tracking-wide text-(--muted)">
+                      {label}
+                    </dt>
+                    <dd className="mt-1 break-words text-sm text-(--text)">
+                      {value || "—"}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
+          </section>
+        </div>
+      )}
     </main>
   );
 }

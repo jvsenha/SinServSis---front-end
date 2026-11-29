@@ -7,6 +7,7 @@ import {
 import type { DependenteInput } from "../../services/dependentes";
 import { AssociadoSearchSelect } from "../../components/AssociadoSearchSelect";
 import type { AssociadoOption } from "../../services/beneficiarios";
+import { toast } from "react-toastify";
 
 type CadastrarDepProps = {
   onCancel?: () => void;
@@ -23,16 +24,13 @@ function todayAsInputDate() {
 
 export function CadastrarDep({ onCancel, onSaved }: CadastrarDepProps) {
   const [isSaving, setIsSaving] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
-  const [successMessage, setSuccessMessage] = useState("");
   const [selectedAssociado, setSelectedAssociado] =
     useState<AssociadoOption | null>(null);
 
   const enviarCadastro = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setErrorMessage("");
-    setSuccessMessage("");
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const associadoId = selectedAssociado?.id ?? 0;
     const dependente: DependenteInput = {
       associadoId,
@@ -42,18 +40,18 @@ export function CadastrarDep({ onCancel, onSaved }: CadastrarDepProps) {
     };
 
     if (!Number.isInteger(associadoId) || associadoId <= 0) {
-      setErrorMessage("Pesquise e selecione um associado pelo nome.");
+      toast.error("Pesquise e selecione um associado pelo nome.");
       return;
     }
 
     setIsSaving(true);
     try {
       await cadastrarDependente(dependente);
-      setSuccessMessage("Dependente cadastrado com sucesso.");
-      event.currentTarget.reset();
+      toast.success("Dependente cadastrado com sucesso.");
+      formElement.reset();
       onSaved?.();
     } catch (error) {
-      setErrorMessage(
+      toast.error(
         error instanceof Error
           ? `Não foi possível cadastrar o dependente: ${error.message}`
           : "Não foi possível cadastrar o dependente.",
@@ -89,14 +87,6 @@ export function CadastrarDep({ onCancel, onSaved }: CadastrarDepProps) {
             </label>
           </div>
         </section>
-        {(errorMessage || successMessage) && (
-          <p
-            role={errorMessage ? "alert" : "status"}
-            className={`rounded-lg p-3 text-sm ${errorMessage ? "bg-red-50 text-red-800" : "bg-green-50 text-green-800"}`}
-          >
-            {errorMessage || successMessage}
-          </p>
-        )}
         <div className="flex justify-end gap-3">
           {onCancel && (
             <button type="button" onClick={onCancel} className="rounded-full px-5 py-2 text-sm font-medium ring-1 ring-(--border)">

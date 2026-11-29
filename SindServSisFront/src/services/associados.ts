@@ -1,5 +1,5 @@
 import type { Associado } from "../pages/Associados/associadosData";
-import { apiFetch } from "./api";
+import { apiFetch, getApiErrorMessage } from "./api";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -88,7 +88,7 @@ function normalizeAssociado(value: unknown): Associado {
     status,
     cpf: readText(value, "cpf"),
     plano: temPlano,
-    dataNasc: readText(value, "dataNasc"),
+    dataNasc: readText(value, "dataNasc", "dataNascimento"),
     rg: readText(value, "rg"),
     rua: readText(endereco, "rua"),
     numero: readText(endereco, "numero"),
@@ -142,11 +142,9 @@ async function readApiResponse(response: Response): Promise<unknown> {
   }
 
   if (!response.ok || (isRecord(result) && result.success === false)) {
-    const message =
-      isRecord(result) && typeof result.message === "string"
-        ? result.message
-        : `A API retornou o status ${response.status}.`;
-    throw new Error(message);
+    throw new Error(
+      getApiErrorMessage(result, response.status, "A solicitação falhou."),
+    );
   }
 
   return result;
@@ -219,6 +217,11 @@ export async function alterarAssociado(
 
 export async function listarAssociados(): Promise<Associado[]> {
   const response = await apiFetch("/assoc/listar");
+  return unwrapList(await readApiResponse(response)).map(normalizeAssociado);
+}
+
+export async function listarAssociadosSemPlano(): Promise<Associado[]> {
+  const response = await apiFetch("/assoc/sem-plano");
   return unwrapList(await readApiResponse(response)).map(normalizeAssociado);
 }
 

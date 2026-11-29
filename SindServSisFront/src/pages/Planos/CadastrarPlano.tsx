@@ -1,12 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type { Operadora } from "./ListarOperadoras";
+import {
+  cadastrarPlano,
+  listarOperadoras,
+  type PlanoCadastro,
+} from "../../services/catalogos";
+import { toast } from "react-toastify";
 
 export type FaixaEtariaPlano = {
-  idadeMinima: number;
+  idadeMinima: number | null;
   idadeMaxima: number | null;
-  preco: number;
+  preco: number | null;
 };
 
 type FaixaEtariaForm = {
@@ -19,33 +25,15 @@ type FaixaEtariaForm = {
 export type PlanoFormData = {
   operadoraId: string;
   nome: string;
-  acomodacao: string;
-  abrangencia: string;
   faixasEtarias: FaixaEtariaPlano[];
+  coparticipacao: boolean;
   ativo: boolean;
 };
 
 type CadastrarPlanoProps = {
   operadoras?: Operadora[];
-  onSubmit?: (plano: PlanoFormData) => void | Promise<void>;
+  onSubmit?: (plano: PlanoCadastro) => void | Promise<void>;
 };
-
-const demoOperadoras: Operadora[] = [
-  {
-    id: 1,
-    nome: "Unimed",
-    registroANS: "302135",
-    telefone: "(11) 4004-4040",
-    email: "contato@unimed.com.br",
-  },
-  {
-    id: 2,
-    nome: "Bradesco Saúde",
-    registroANS: "005711",
-    telefone: "(11) 4004-2700",
-    email: "atendimento@bradescosaude.com.br",
-  },
-];
 
 const inputClass =
   "h-12 w-full rounded-lg border-[1.5px] border-black bg-white px-4 text-base text-black shadow-[2.5px_3px_0_#000] outline-none transition-shadow duration-[250ms] placeholder:text-gray-500 focus:shadow-[5.5px_7px_0_#000]";
@@ -58,15 +46,50 @@ const novaFaixa = (id: number): FaixaEtariaForm => ({
 });
 
 export function CadastrarPlano({
-  operadoras = demoOperadoras,
+  operadoras: operadorasExternas,
   onSubmit,
 }: CadastrarPlanoProps) {
-  const [feedback, setFeedback] = useState("");
+  const [operadoras, setOperadoras] = useState<Operadora[]>(
+    () => operadorasExternas ?? [],
+  );
+  const [isLoadingOperadoras, setIsLoadingOperadoras] = useState(
+    operadorasExternas === undefined,
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [faixasEtarias, setFaixasEtarias] = useState<FaixaEtariaForm[]>([
     novaFaixa(1),
   ]);
   const [nextFaixaId, setNextFaixaId] = useState(2);
+
+  useEffect(() => {
+    if (operadorasExternas !== undefined) {
+      setOperadoras(operadorasExternas);
+      setIsLoadingOperadoras(false);
+      return;
+    }
+
+    let active = true;
+    setIsLoadingOperadoras(true);
+    listarOperadoras()
+      .then((items) => {
+        if (active) setOperadoras(items);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : "Não foi possível carregar as operadoras.",
+        );
+      })
+      .finally(() => {
+        if (active) setIsLoadingOperadoras(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [operadorasExternas]);
 
   const atualizarFaixa = (
     id: number,
@@ -78,18 +101,15 @@ export function CadastrarPlano({
         faixa.id === id ? { ...faixa, [campo]: valor } : faixa,
       ),
     );
-    setFeedback("");
   };
 
   const adicionarFaixa = () => {
     setFaixasEtarias((atuais) => [...atuais, novaFaixa(nextFaixaId)]);
     setNextFaixaId((id) => id + 1);
-    setFeedback("");
   };
 
   const removerFaixa = (id: number) => {
     setFaixasEtarias((atuais) => atuais.filter((faixa) => faixa.id !== id));
-    setFeedback("");
   };
 
   const salvarPlano = async (event: FormEvent<HTMLFormElement>) => {
@@ -134,46 +154,66 @@ export function CadastrarPlano({
     });
 
     if (faixasEtariasValidas.length === 0 || faixaInvalida) {
-      setFeedback(
+      toast.error(
         "Adicione ao menos uma faixa etária e preencha idades e preço com valores válidos.",
       );
       return;
     }
     if (faixasSobrepostas) {
-      setFeedback("As faixas etárias não podem se sobrepor.");
+      toast.error("As faixas etárias não podem se sobrepor.");
       return;
     }
 
-    const plano: PlanoFormData = {
-      operadoraId: String(formData.get("operadoraId")),
+    const formOperadoraId = String(formData.get("operadoraId"));
+    const plano: PlanoCadastro = {
+      operadoraid: Number(formOperadoraId),
       nome: String(formData.get("nome")).trim(),
-      acomodacao: String(formData.get("acomodacao")),
-      abrangencia: String(formData.get("abrangencia")),
+      coparticipacao: formData.get("coparticipacao") === "on",
+      status:
+        formData.get("ativo") === "on"
+          ? "STATUS_ATIVO"
+          : "STATUS_INATIVO",
+      faixasEtarias: faixasEtariasValidas.map((faixa) => ({
+        idadeMin: faixa.idadeMinima,
+        idadeMax: faixa.idadeMaxima,
+        valorMensalidade: faixa.preco,
+      })),
+    };
+    const planoForm: PlanoFormData = {
+      operadoraId: String(formData.get("operadoraId")),
+      nome: plano.nome,
       faixasEtarias: faixasEtariasValidas,
+      coparticipacao: plano.coparticipacao,
       ativo: formData.get("ativo") === "on",
     };
 
-    if (!operadoras.some((operadora) => String(operadora.id) === plano.operadoraId)) {
-      setFeedback("Selecione uma operadora válida antes de cadastrar o plano.");
+    if (
+      !Number.isInteger(plano.operadoraid) ||
+      !operadoras.some(
+        (operadora) => String(operadora.id) === planoForm.operadoraId,
+      )
+    ) {
+      toast.error("Selecione uma operadora válida antes de cadastrar o plano.");
       return;
     }
 
     setIsSubmitting(true);
-    setFeedback("");
     try {
       if (onSubmit) {
         await onSubmit(plano);
-        form.reset();
-        setFaixasEtarias([novaFaixa(nextFaixaId)]);
-        setNextFaixaId((id) => id + 1);
-        setFeedback("Plano cadastrado com sucesso.");
       } else {
-        setFeedback(
-          "Formulário validado. Conecte a ação de cadastro à API para salvar os dados.",
-        );
+        await cadastrarPlano(plano);
       }
-    } catch {
-      setFeedback("Não foi possível cadastrar o plano. Tente novamente.");
+      form.reset();
+      setFaixasEtarias([novaFaixa(nextFaixaId)]);
+      setNextFaixaId((id) => id + 1);
+      toast.success("Plano cadastrado com sucesso.");
+    } catch (error) {
+      toast.error(
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : "Não foi possível cadastrar o plano. Tente novamente.",
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -198,10 +238,13 @@ export function CadastrarPlano({
                 name="operadoraId"
                 required
                 defaultValue=""
+                disabled={isLoadingOperadoras || operadoras.length === 0}
                 className={inputClass}
               >
                 <option value="" disabled>
-                  Selecione uma operadora...
+                  {isLoadingOperadoras
+                    ? "Carregando operadoras..."
+                    : "Selecione uma operadora..."}
                 </option>
                 {operadoras.map((operadora) => (
                   <option key={operadora.id} value={operadora.id}>
@@ -225,32 +268,6 @@ export function CadastrarPlano({
                 placeholder="Ex: Unimed Enfermaria"
                 className={inputClass}
               />
-            </label>
-
-            <label className="grid gap-2 text-sm text-(--text)">
-              Acomodação
-              <select
-                name="acomodacao"
-                defaultValue="Enfermaria"
-                className={inputClass}
-              >
-                <option value="Enfermaria">Enfermaria</option>
-                <option value="Apartamento">Apartamento</option>
-                <option value="N/A">Não se aplica (Odonto)</option>
-              </select>
-            </label>
-
-            <label className="grid gap-2 text-sm text-(--text)">
-              Abrangência
-              <select
-                name="abrangencia"
-                defaultValue="Nacional"
-                className={inputClass}
-              >
-                <option value="Nacional">Nacional</option>
-                <option value="Estadual">Estadual</option>
-                <option value="Municipal">Municipal/Regional</option>
-              </select>
             </label>
 
             <div className="mt-2 border-t border-(--border) pt-4 sm:col-span-2">
@@ -355,6 +372,15 @@ export function CadastrarPlano({
 
             <label className="mt-2 flex items-center gap-2 text-sm text-(--text) sm:col-span-2">
               <input
+                name="coparticipacao"
+                type="checkbox"
+                className="h-4 w-4 accent-(--border)"
+              />
+              Plano com coparticipação
+            </label>
+
+            <label className="mt-2 flex items-center gap-2 text-sm text-(--text) sm:col-span-2">
+              <input
                 name="ativo"
                 type="checkbox"
                 defaultChecked
@@ -365,21 +391,6 @@ export function CadastrarPlano({
           </div>
         </section>
 
-        {feedback && (
-          <p
-            role="status"
-            className={`rounded-lg border px-4 py-3 text-sm ${
-              feedback.startsWith("Não foi") ||
-              feedback.startsWith("Selecione") ||
-              feedback.startsWith("Adicione") ||
-              feedback.startsWith("As faixas")
-                ? "border-red-700 bg-red-50 text-red-800"
-                : "border-(--border) bg-(--bg-second) text-(--text)"
-            }`}
-          >
-            {feedback}
-          </p>
-        )}
 
         <div className="mt-4 flex justify-end">
           <button
